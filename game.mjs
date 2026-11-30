@@ -1,0 +1,309 @@
+import {customProblem, lineup, MAX_PLAYERS, presets, roles} from './public/rules.js';
+import {byId, canHear, change, channel, companions, enabled, firstReadings, fresh, groups, initialize, known, live, nameOf, note, pick, remember, selfRole, team, tell, wolf} from './role-world.mjs';
+import {actions, allMoves, ballot, openingActions, readyVote, setMove, votePower} from './role-actions.mjs';
+import {die, execute, settle, winners, winningSide} from './role-outcomes.mjs';
+import {depart, morning, night, opening} from './role-night.mjs';
+
+export {channel, canHear};
+const duration = {opening:45_000, day:180_000, vote:45_000, defense:30_000, night:45_000, judgment:25_000};
+const speakingTurn = phase => phase==='appeal'||phase==='defense';
+const publicSpeech = phase => phase==='day'||speakingTurn(phase);
+export const minimum = preset => preset === 'fox' ? 7 : 5;
+function roundData(){
+  return {winner:'',victors:[],choices:new Map(),moves:new Map(),runoff:[],log:[],pending:[],deaths:[],
+    executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],abstain:[],continuation:null,resume:null,
+    appealQueue:[],chat:[],chatSerial:0,votes:[],reports:[],recap:[]};
+}
+export function newRoom(code,voiceEnabled=true) {
+  if(typeof voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
+  return {code,voiceEnabled,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'standard',customCounts:null,
+    moderation:{appeals:'off',minPlayers:5,seconds:60,discussion:3,defense:false,afterlifeChat:true,afterlifeVoice:false}, ...roundData()};
+}
+export function checkNewPlayer(room, name) {
+  if (room.phase !== 'lobby') throw Error('この村ではすでにゲームが始まっています。');
+  if (room.players.length >= MAX_PLAYERS) throw Error('この村は満員です。');
+  if (typeof name !== 'string' || !name.trim() || [...name.trim()].length > 16 || /[\p{Cc}\p{Cf}]/u.test(name)) throw Error('名前は1〜16文字で入力してください。');
+  name = name.trim();
+  if (room.players.some(p => p.name === name)) throw Error('同じ名前の参加者がいます。別の名前を入力してください。');
+  return name;
+}
+export function addPlayer(room, name) {
+  name = checkNewPlayer(room, name);
+  let id = 1;
+  while (room.players.some(p => p.id === id)) id++;
+  const p = { id, name, alive: true, role: null, fx:fresh(), notes: [], claims:[], connected: true, left: false };
+  room.players.push(p);
+  room.host ??= id;
+  return p;
+}
+function phase(r,next,now) {
+  r.phase=next;r.turn++;r.choices.clear();r.moves.clear();
+  if(next==='night')for(const p of r.players.filter(p=>p.fx.stolenMask)){
+    delete p.fx.stolenMask;tell(p,'あなたの役職は盗まれました。');
+  }
+  const ms=next==='appeal'?r.moderation.seconds*1000:next==='day'?r.moderation.discussion*60_000:duration[next];
+  r.deadline=ms?now+ms:0;
+}
+function nextSpeaker(r,now,mode) {
+  while (r.appealQueue.length) {
+    const candidate=byId(r,r.appealQueue[0]);
+    if (candidate?.alive && candidate.connected && !candidate.left) break;
+    r.appealQueue.shift();
+  }
+  phase(r,r.appealQueue.length?mode:mode==='defense'?'vote':'day',now);
+}
+function finishAppeal(r,now) {
+  r.appealQueue.shift();
+  nextSpeaker(r,now,r.phase);
+}
+function dawn(r,now) {
+  r.day++;
+  const mode=r.moderation.appeals;
+  const scheduled=mode==='daily' || (mode==='first' && r.day===1);
+  r.appealQueue=scheduled && r.players.length>=r.moderation.minPlayers?live(r).filter(p=>p.connected).map(p=>p.id):[];
+  nextSpeaker(r,now,'appeal');
+  note(r,r.day+'日目の朝になりました。');morning(r);
+}
+function start(r,now) {
+  if(r.players.length<minimum(r.preset)||r.players.some(p=>!p.connected))throw Error('必要な人数がそろい、全員が接続してから開始できます。');
+  const deck=lineup(r.players.length,r.preset,r.customCounts);
+  // Keep the lobby intact if randomized transformations cannot accommodate a requested sub-role.
+  const staging={...r,players:r.players.map(p=>({...p}))};
+  initialize(staging,deck,r.preset==='custom'?r.customCounts:null);
+  staging.players.forEach((p,i)=>Object.assign(r.players[i],p));
+  if(live(r).some(p=>openingActions[p.role] && enabled(r,p)))phase(r,'opening',now);
+  else {firstReadings(r);dawn(r,now);}
+}
+function after(r,next,now) {
+  settle(r);
+  r.pending=r.pending.filter(q=>!byId(r,q.actor)?.left && live(r).some(p=>q.type!=='minion'||!['medium','人狼王','女王'].includes(p.role)));
+  if(r.pending.length){
+    if(next==='hold' && r.phase!=='judgment'){
+      r.resume={phase:r.phase,remaining:Math.max(1,r.deadline-now),choices:new Map(r.choices),moves:new Map(r.moves)};
+    }
+    r.continuation=next;
+    phase(r,'judgment',now);return;
+  }
+  const side=winningSide(r);
+  if(side){r.winner=side;r.victors=winners(r,side);phase(r,'ended',now);note(r,side==='全滅'?'生存者がいなくなりました。':side+'の勝利です。');return;}
+  if(next==='day')dawn(r,now);
+  else if(next==='night')phase(r,'night',now);
+  else if(next==='hold' && r.phase==='judgment' && r.resume){
+    const previous=r.resume;delete r.resume;phase(r,previous.phase,now);
+    r.deadline=now+previous.remaining;r.choices=previous.choices;r.moves=previous.moves;
+  }
+}
+export function targets(r,p) {
+  if(r.phase==='vote' && ballot(r,p) && !r.abstain.includes(p.id))return live(r).filter(o=>o!==p && (!r.runoff.length||r.runoff.includes(o.id)));
+  if(r.phase!=='night')return [];
+  const opt=actions(r,p).find(a=>a.slot==='main'&&a.min===1&&a.max===1);
+  return opt?opt.targets.map(id=>byId(r,id)):[];
+}
+function resolveVote(r,now) {
+  const counts=new Map(), noncityVotes=new Set();
+  const extras=r.runoff.length?r.ballotExtras:allMoves(r);
+  const round={day:r.day,runoff:!!r.runoff.length,rows:[],graveRows:[],result:''};
+  for(const p of r.players.filter(p=>ballot(r,p))){
+    const chosen=r.choices.get(p.id)??null;
+    const o=targets(r,p).find(o=>o.id===chosen);
+    const row={voter:p.id,target:chosen};
+    if(chosen!==null && !o)row.voided=true;
+    if(p.alive)round.rows.push(row);
+    else if(chosen!==null)round.graveRows.push(row);
+    if(!o)continue;
+    const n=votePower(r,p);
+    if(n)counts.set(o.id,(counts.get(o.id)||0)+n);
+    if(n && team(p)!=='市民陣営')noncityVotes.add(o.id);
+  }
+  for(const m of extras.filter(m=>m.id==='swap')){
+    const [a,b]=m.ids,x=counts.get(a)||0,y=counts.get(b)||0;counts.set(a,y);counts.set(b,x);
+  }
+  const max=Math.max(0,...counts.values());
+  const tied=[...counts].filter(([id,n])=>max && n===max && byId(r,id)?.alive).map(([id])=>id);
+  r.votes.push(round);
+  if(r.votes.length>100)r.votes.shift();
+  if(tied.length>1 && !r.runoff.length){
+    r.runoff=tied;r.ballotExtras=extras;r.abstain=extras.filter(m=>m.id!=='disguise').map(m=>m.actor);
+    round.result='同票で決選へ：'+tied.map(id=>byId(r,id).name).join('、');
+    note(r,round.result);remember(r,round.result);
+    r.appealQueue=r.moderation.defense?[...tied].sort((a,b)=>a-b):[];
+    nextSpeaker(r,now,'defense');return;
+  }
+  const voters=r.players.filter(p=>r.choices.has(p.id));
+  r.executed=null;
+  for(const p of voters){
+    const id=r.choices.get(p.id);
+    if(p.role==='心眼の人狼' && counts.get(id)===1 && enabled(r,p))tell(p,'心眼：'+byId(r,id).name+' は'+nameOf(byId(r,id).role)+'です。');
+    p.fx.stock=0;
+  }
+  if(tied.length===1)execute(r,byId(r,tied[0]));else note(r,'今回は処刑を見送りました。');
+  round.result=r.executed?byId(r,r.executed).name+' が処刑されました。':tied.length===1?'処刑による脱落はありませんでした。':'処刑を見送りました。';
+  remember(r,(round.runoff?'決選投票：':'通常投票：')+round.result);
+  for(const m of extras){
+    const p=byId(r,m.actor),o=byId(r,m.ids[0]);
+    switch(m.id){
+      case 'disguise':o.fx.disguise=p.role==='狼少年'?'wolf':'citizen';o.fx.disguiseDay=r.day;break;
+      case 'bankVote':p.fx.stock=Math.min(8,p.fx.stock+1);break;
+      case 'swap':p.fx.used.swap=true;break;
+      case 'seal':
+        if(o.alive && !wolf(o) && actions({...r,phase:'night'},o).length){o.fx.sealed=r.day;tell(o,'今夜は能力を封じられました。');}
+        break;
+      case 'convert':
+        p.fx.used.convert=true;
+        if(o.alive){if(team(o)==='市民陣営'){change(o,'traitor');tell(p,o.name+' は狂人になりました。');}else die(r,p,'誘惑失敗');}break;
+    }
+  }
+  for(const p of live(r)){
+    if((p.fx.word&&!p.fx.spoken) || (p.role==='チキン' && enabled(r,p) && noncityVotes.has(p.id)))die(r,p,p.fx.word?'突然死':'投票の衝撃');
+  }
+  r.runoff=[];r.abstain=[];r.ballotExtras=[];after(r,'night',now);
+}
+function judgment(r,p,id,now){
+  const index=r.pending.findIndex(q=>q.actor===p.id);
+  if(index<0)return;
+  const [q]=r.pending.splice(index,1),o=byId(r,id);
+  if(o?.alive){
+    if(q.type==='revenge')die(r,o,'道連れ');
+    else {o.fx.minion=p.id;p.fx.chosenMinion=o.id;}
+  }
+  after(r,r.continuation,now);
+}
+export function advance(r,now){
+  if(speakingTurn(r.phase)){
+    const speaker=byId(r,r.appealQueue[0]);
+    if(!speaker?.alive || !speaker.connected || now>=r.deadline){finishAppeal(r,now);return true;}
+  }
+  if(!r.deadline || now<r.deadline)return false;
+  switch(r.phase){
+    case 'opening':opening(r);firstReadings(r);after(r,'day',now);break;
+    case 'day':phase(r,'vote',now);break;
+    case 'vote':resolveVote(r,now);break;
+    case 'night':night(r);depart(r);after(r,'day',now);break;
+    case 'judgment':{const p=byId(r,r.pending[0].actor);judgment(r,p,pick(actions(r,p)[0]?.targets||[]),now);break;}
+  }
+  return true;
+}
+export function changeHost(room) {
+  room.host = room.players.find(p => p.connected && !p.left)?.id ?? null;
+}
+export function leave(room, p, now) {
+  p.left=true;p.connected=false;
+  if(room.phase==='lobby')room.players=room.players.filter(other=>other!==p);
+  else if(room.phase!=='ended'){
+    die(room,p,'退出');note(room,p.name+' が退出しました。');
+    after(room,room.phase==='judgment'?room.continuation:'hold',now);
+    if(speakingTurn(room.phase))advance(room,now);
+  }
+  if(p.id===room.host)changeHost(room);
+}
+export function act(room,p,msg,now) {
+  if(p.left || msg.turn!==room.turn)throw Error('進行が変わりました。現在の画面を確認してください。');
+  if(msg.type==='talkChannel'){
+    if(!['opening','night'].includes(room.phase)||!groups(room,p).includes(msg.channel))throw Error('この通話には参加できません。');
+    p.fx.channel=msg.channel;return;
+  }
+  if(msg.type==='say'){
+    if(!publicSpeech(room.phase)||!channel(room,p,'text')||typeof msg.text!=='string'||!msg.text.trim()||/[\p{Cc}\p{Cf}]/u.test(msg.text)||msg.text.length>160)throw Error('現在の発言者が160文字以内で送れます。');
+    const line=msg.text.trim();note(room,p.name+'「'+line+'」');
+    room.chat.push({id:++room.chatSerial,from:p.id,name:p.name,day:room.day,time:now,text:line});
+    if(room.chat.length>100)room.chat.shift();
+    if(room.phase!=='defense' && p.fx.word && line.normalize('NFKC').includes(p.fx.word))p.fx.spoken=true;return;
+  }
+  if(msg.type==='claim'){
+    if(!publicSpeech(room.phase)||!channel(room,p,'text'))throw Error('自分の発言時間にCOできます。');
+    if(msg.role!==null && (typeof msg.role!=='string'||!Object.hasOwn(roles,msg.role)))throw Error('役職の選択を確認してください。');
+    if((p.claims.at(-1)?.role??null)===msg.role)return;
+    p.claims.push({role:msg.role,day:room.day,time:now});
+    remember(room,p.name+'：'+(msg.role?nameOf(msg.role)+' CO':'CO撤回'));
+    if(p.claims.length>20)p.claims.shift();
+    return;
+  }
+  if(msg.type==='report'){
+    if(!publicSpeech(room.phase)||!channel(room,p,'text'))throw Error('自分の発言時間に結果を報告できます。');
+    const target=byId(room,msg.target);
+    if(!target || !['seer','medium'].includes(msg.kind) || !['white','black'].includes(msg.result))throw Error('報告の種類・相手・判定を確認してください。');
+    room.reports.push({from:p.id,day:room.day,target:target.id,kind:msg.kind,result:msg.result});
+    if(room.reports.length>200)room.reports.shift();
+    remember(room,p.name+'の自己申告（'+(msg.kind==='seer'?'占い':'霊能')+'）：'+target.name+' は'+(msg.result==='white'?'白':'黒'));
+    return;
+  }
+  if(msg.type==='nextSpeaker'){
+    if(!speakingTurn(room.phase)||(p.id!==room.host && p.id!==room.appealQueue[0]))throw Error('村主か発言中の人が次へ進めます。');
+    finishAppeal(room,now);return;
+  }
+  if(msg.type==='power'){
+    const m=setMove(room,p,msg.ability,msg.ids);
+    if(room.phase==='judgment'){judgment(room,p,m.ids[0],now);return;}
+    if(m.id==='edict'){
+      p.fx.used.edict=true;room.executed=null;const o=byId(room,m.ids[0]);
+      const back=p.role==='指導者'?team(o)==='市民陣営':live(room).some(v=>v.role==='反逆の狂人');
+      note(room,p.name+' が'+nameOf(p.role)+'を宣言しました。');execute(room,back?p:o);after(room,'night',now);return;
+    }
+    if(room.phase==='vote' && m.id!=='disguise'){
+      room.choices.delete(p.id);
+      if(room.players.filter(v=>ballot(room,v)).every(v=>readyVote(room,v)))resolveVote(room,now);
+    }
+    return;
+  }
+  if(msg.type==='choose'){
+    if(!targets(room,p).some(t=>t.id===msg.target))throw Error('この相手を選ぶことはできません。');
+    if(room.phase==='night'){
+      const opt=actions(room,p).find(a=>a.slot==='main' && a.min===1 && a.max===1 && a.targets.includes(msg.target));
+      setMove(room,p,opt.id,[msg.target]);
+    }else {const slots=room.moves.get(p.id);if(slots)delete slots.main;}
+    room.choices.set(p.id,msg.target);
+    if(room.phase==='vote' && room.players.filter(v=>ballot(room,v)).every(v=>readyVote(room,v)))resolveVote(room,now);
+    return;
+  }
+  if (room.host !== p.id) throw Error('村主だけが操作できます。');
+  if(msg.type==='roomVoice' && room.phase==='lobby'){
+    if(typeof msg.voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
+    if(room.voiceEnabled!==msg.voiceEnabled){
+      room.voiceEnabled=msg.voiceEnabled;
+      room.turn++;
+    }
+    return;
+  }
+  if(msg.type==='moderation' && room.phase==='lobby'){
+    const {appeals,minPlayers=room.moderation.minPlayers,seconds,discussion}=msg;
+    const {defense=room.moderation.defense,afterlifeChat=room.moderation.afterlifeChat,afterlifeVoice=room.moderation.afterlifeVoice}=msg;
+    if(![defense,afterlifeChat,afterlifeVoice].every(v=>typeof v==='boolean'))throw Error('弁明とあの世の設定を確認してください。');
+    const validSize=Number.isInteger(minPlayers) && minPlayers>=5 && minPlayers<=MAX_PLAYERS;
+    const validMinutes=Number.isInteger(discussion) && discussion>=1 && discussion<=10;
+    if(!validSize || !validMinutes || !['off','first','daily'].includes(appeals) || ![60,90,120,150,180].includes(seconds))throw Error('司会設定の人数・時間・進行を確認してください。');
+    room.moderation={appeals,minPlayers,seconds,discussion,defense,afterlifeChat,afterlifeVoice};return;
+  }
+  if (msg.type === 'start' && room.phase === 'lobby') return start(room, now);
+  if (msg.type === 'preset' && room.phase === 'lobby' && typeof msg.preset === 'string' && Object.hasOwn(presets, msg.preset)) {
+    if (msg.preset === 'custom') {
+      const issue = customProblem(msg.counts);
+      if (issue) throw Error(issue);
+      room.customCounts = {...msg.counts};
+    }
+    room.preset = msg.preset;
+    return;
+  }
+  if (msg.type === 'vote' && room.phase === 'day' && p.alive) return phase(room, 'vote', now);
+  if (msg.type === 'again' && room.phase === 'ended') {
+    room.players = room.players.filter(other => other.connected && !other.left);
+    for (const other of room.players) Object.assign(other, { role: null, alive: true, notes: [], claims:[], fx:fresh() });
+    room.day = 0; Object.assign(room,roundData());
+    return phase(room, 'lobby', now);
+  }
+  throw Error('現在この操作はできません。');
+}
+export function view(r,p) {
+  const ended=r.phase==='ended', play=!!p.role, options=actions(r,p), night=['night','opening'].includes(r.phase);
+  return {code:r.code,voiceEnabled:r.voiceEnabled,phase:r.phase,turn:r.turn,day:r.day,deadline:r.deadline,host:r.host,preset:r.preset,customCounts:r.customCounts,
+    catalogVersion:3,winner:r.winner,log:r.log,chat:r.chat,moderation:r.moderation,appealQueue:speakingTurn(r.phase)?r.appealQueue:[],
+    reports:r.reports,votes:r.votes.map(({graveRows,rows,...round})=>({...round,rows:ended?[...rows,...graveRows]:rows})),
+    ...(ended?{recap:r.recap}:{}),
+    runoff:!!r.runoff.length,me:p.id,role:play?selfRole(p):null,
+    notes:p.notes,companions:play?companions(r,p):[],channel:channel(r,p),channels:night?groups(r,p):[],
+    voicePeers:night?r.players.filter(o=>canHear(r,p,o)).map(o=>o.id):[],
+    chatChannel:channel(r,p,'text'),chatPeers:night?r.players.filter(o=>canHear(r,p,o,'text')).map(o=>o.id):[],
+    powers:options,selected:Object.values(r.moves.get(p.id)||{}).map(({id,ids})=>({id,ids})),
+    choice:r.choices.get(p.id)??null,targets:targets(r,p).map(t=>t.id),
+    players:r.players.map(o=>({id:o.id,name:o.name,alive:o.alive,connected:o.connected,peer:o.peer,claims:o.claims,role:known(r,p,o),
+      ...(ended?{won:r.victors.includes(o.id),subs:o.fx.subs}:{} )}))};
+}

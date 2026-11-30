@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: tsukimachi-village
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run prepare:speech && npm test
+    startCommand: npm start
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"

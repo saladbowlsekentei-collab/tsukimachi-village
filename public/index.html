@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#11282b"><link rel="icon" href="data:,">
+<title>月待ち村 | ボイス人狼</title><link href="/style.css" rel="stylesheet">
+</head>
+<body>
+<header><a class="brand" href="/" aria-label="月待ち村 トップ"><span class="mark" aria-hidden="true">☾</span>月待ち村</a><button id="helpBtn" class="ghost">遊び方</button></header>
+<main>
+<div id="home">
+<section class="landscape"><canvas class="scene" aria-hidden="true"></canvas><div class="title-block"><p class="subtitle">招待制のボイス人狼</p><h1>月待ち村</h1><p class="intro">声を聞いて、<br>人狼を見つけよう。</p></div></section>
+<section class="entry"><div class="entry-inner"><h2>村の入口</h2>
+<div class="switch" id="entryTabs" aria-label="入村方法"><button id="createTab" aria-pressed="true">村をつくる</button><button id="joinTab" aria-pressed="false">村に入る</button></div>
+<form id="entryForm"><label for="name">ニックネーム</label><input id="name" name="name" autocomplete="nickname" required maxlength="32" placeholder="村で呼ばれたい名前">
+<div id="createVoiceField"><label for="createVoice">村全体のボイス</label><select id="createVoice"><option value="on">オン（ボイス＋文字チャット）</option><option value="off">オフ（文字チャットのみ）</option></select></div>
+<div id="codeField" hidden><label for="code">招待リンク</label><input id="code" name="invite" type="password" placeholder="届いたリンクを貼り付け" maxlength="512" autocomplete="off" spellcheck="false"></div>
+<p id="entryHint" class="hint">村をつくると、友達に渡せる招待リンクをコピーできます。</p>
+<button id="enter" class="primary">村をつくる</button></form>
+<div id="waiting" hidden><h3 tabindex="-1" id="waitingTitle">村主の承認を待っています</h3><p>この端末の確認番号を、普段使っている連絡手段で村主に伝えてください。</p><p><strong id="waitingNumber"></strong></p><button class="ghost" id="cancelRequest">申請を取り消す</button></div>
+<div class="facts"><span>5〜20人</span><span>音声で議論</span><span>登録不要</span></div></div></section>
+</div>
+<div id="room" hidden>
+<section class="room-top"><div><p class="subtitle" id="day"></p><h1 id="phase"></h1></div><div class="clock" id="clock" aria-label="残り時間"></div></section>
+<nav class="room-nav" aria-label="村の画面内移動"><button type="button" data-jump="actionCard">進行</button><button type="button" data-jump="voiceCard">通話</button><button type="button" data-jump="chatCard">チャット</button><button type="button" data-jump="claimsCard">CO表</button><button type="button" id="jumpVotes" data-jump="votesCard" hidden>投票表</button></nav>
+<div class="columns"><div class="play">
+<section class="card" id="actionCard" tabindex="-1"><h2 id="actionTitle"></h2><p id="instruction"></p><div id="actionBody"></div><div id="powers"></div>
+<form id="moderationForm" hidden><fieldset id="moderationFields"><legend>司会進行</legend>
+<label for="appealMode">順番にアピールする時間</label><select id="appealMode"><option value="off">なし（自由討論）</option><option value="first">初日のみ</option><option value="daily">毎朝</option></select>
+<label for="appealMin">アピールを行う開始人数</label><select id="appealMin"></select>
+<label for="appealSeconds">一人の持ち時間</label><select id="appealSeconds"></select>
+<label for="discussionMinutes">自由討論の時間</label><select id="discussionMinutes"></select>
+<label class="caption-switch"><input type="checkbox" id="defense">決選投票前に同票の候補が一人30秒ずつ弁明する</label>
+<label class="caption-switch"><input type="checkbox" id="afterlifeChat">夜に脱落者同士の文字チャットを許可</label>
+<label class="caption-switch"><input type="checkbox" id="afterlifeVoice">夜に脱落者同士のボイスを許可</label>
+<button class="secondary" id="saveModeration">司会設定を保存</button></fieldset></form></section>
+<section class="card" id="roleCard" hidden><h2>あなたの役職</h2><button id="reveal" class="secondary"></button><div id="secret" hidden></div></section>
+<section class="card" id="voiceCard" tabindex="-1"><h2>ボイスチャット</h2><p id="channel"></p><div id="voiceControls"><div class="row"><button id="mic" class="secondary" aria-describedby="micHint">押している間だけ話す</button><button id="listen" class="ghost" hidden>音声を聞く</button></div><p class="hint" id="micHint"></p>
+<label class="caption-switch"><input type="checkbox" id="captionSwitch" aria-describedby="captionHint">自分の声をチャットに文字起こし</label><p class="hint" id="captionHint" role="status"></p></div></section>
+<section class="card" id="chatCard" tabindex="-1"><div class="section-head"><h2>チャット</h2><span id="chatChannel"></span></div>
+<label id="channelLabel" hidden>夜の会話先<select id="talkChannel"></select></label>
+<ol id="chatFeed" role="log" aria-label="発言の履歴" aria-live="polite"></ol><p id="chatEmpty" class="hint">まだ発言はありません。</p>
+<form id="sayForm"><label for="sayText" id="sayLabel">メッセージ</label><div class="row"><input id="sayText" maxlength="160" required autocomplete="off"><button class="secondary" id="sendChat">送信</button></div></form></section>
+</div><aside>
+<section class="card" id="claimsCard" tabindex="-1"><h2>CO表</h2><p class="hint">参加者が自分で宣言した役職です。</p>
+<form id="claimForm" hidden><label for="claimRole">宣言する役職</label><select id="claimRole" required></select><div class="row"><button class="secondary">カミングアウトする</button><button type="button" id="retractClaim" class="ghost">撤回</button></div></form>
+<p id="claimsEmpty" class="hint">まだCOはありません。</p><dl id="claimBoard" aria-label="現在のCO"></dl><details id="claimDetails" hidden><summary>変更・撤回の履歴</summary><ol id="claimHistory" aria-label="COの履歴"></ol></details>
+<h3 id="reportsTitle" hidden>占い・霊能の結果報告</h3><form id="reportForm" hidden>
+<label for="reportKind">報告する種類</label><select id="reportKind"><option value="seer">占い結果</option><option value="medium">霊能結果</option></select>
+<label for="reportTarget">対象者</label><select id="reportTarget" required></select>
+<label for="reportResult">判定</label><select id="reportResult"><option value="white">白</option><option value="black">黒</option></select>
+<button class="secondary">自己申告として公開</button></form><ol id="reportList" aria-label="結果報告の履歴"></ol></section>
+<section class="card" id="votesCard" tabindex="-1" hidden><h2>投票表</h2><p class="hint">開票した回から、各人の投票先を表示します。役職による票数の補正は集計時に適用されます。</p><div id="voteRounds"></div></section>
+<section class="card" id="recapCard" tabindex="-1" hidden><h2>感想戦</h2><p class="hint">CO・自己申告と、実際に起きたことを日ごとに振り返れます。</p><div id="recapDays"></div></section>
+<section class="card" id="requestsCard" hidden><h2>入村申請</h2><p>友達から別の連絡手段で聞いた確認番号と照合して承認してください。</p><div id="joinRequests"></div></section>
+<section class="card"><div class="section-head"><h2>参加者</h2><span id="count"></span></div><ul id="people"></ul><button id="verifyPeople" class="ghost">端末の確認番号を見る</button></section>
+<section class="card" id="historyCard" hidden><h2>村の記録</h2><ol id="history"></ol></section>
+<button id="leave" class="ghost leave">村を退出</button>
+</aside></div></div>
+<p role="status" aria-live="polite" id="message" hidden></p>
+</main>
+<dialog id="help"><div class="section-head"><h2>遊び方</h2><button class="ghost" id="closeHelp">閉じる</button></div>
+<ol class="instructions">
+<li><b>友達と集まる</b><p>一人が村全体のボイスをオンかオフにして村をつくり、招待リンクを友達に渡します。オフの村は待合室から感想戦まで文字チャットで遊びます。村主は申請者の端末の確認番号を別の連絡手段で照合して承認します。5〜20人でゲームを始められます。</p></li>
+<li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。ボタンを押して話すほか、手入力や自分の声の文字起こしでも参加できます。CO表には名乗った役職と、誰が誰に白・黒を出したかが並びます。</p></li>
+<li><b>夕方は投票する</b><p>開票後に投票表が出ます。最多同票なら一度だけ決選投票を行います。村の設定によっては同票の人が一人30秒ずつ弁明します。再び同票なら処刑を見送ります。</p></li>
+<li><b>夜は仲間と話す</b><p>人狼は人狼の部屋で相談し、能力を使う人は45秒以内に対象を選びます。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
+<li><b>決着後は感想戦</b><p>全員で投票先、COや結果報告、その夜の実際の襲撃や護衛を見ながら話せます。ボイスを許可した村では全員の通話も開きます。</p></li></ol>
+<h3>配役手帳</h3><label for="guideSearch">役職を探す</label><input id="guideSearch" type="search" placeholder="役職名"><div id="guide"></div><p><a href="/speech-license.txt" target="_blank" rel="noopener">音声認識ソフトウェアのライセンス</a></p></dialog>
+<dialog id="lineupDialog" aria-labelledby="lineupTitle">
+<form id="lineupForm" novalidate>
+<h2 id="lineupTitle">カスタム配役</h2>
+<p>使いたい役職に人数を入れてください。誰に配るかは開始時に抽選します。</p>
+<label for="roleSearch">役職を探す</label><input id="roleSearch" type="search" placeholder="役職名"><label for="roleGroup">絞り込み</label><select id="roleGroup"></select>
+<div id="roleFields" class="role-fields"></div>
+<p id="noRoles" hidden>条件に合う役職がありません。</p><p id="lineupTotal" aria-live="polite"></p><p class="hint" id="lineupHint" aria-live="polite"></p>
+<div class="row"><button type="submit" id="saveLineup" class="primary">配役を保存</button><button type="button" id="cancelLineup" class="ghost">キャンセル</button></div>
+</form></dialog>
+<dialog id="verifyDialog"><div class="section-head"><h2>端末の確認番号</h2><button id="closeVerify" class="ghost">閉じる</button></div><p>同じ参加者名の番号を、普段使っている別の連絡手段で照合できます。</p><dl id="fingerprints"></dl></dialog>
+<dialog id="leaveDialog"><h2>村を退出しますか？</h2><p>対戦中に退出すると脱落します。画面の再読み込みでは席を保てます。</p><div class="row"><button id="cancelLeave" class="secondary">村に戻る</button><button id="confirmLeave" class="primary">退出する</button></div></dialog>
+<script type="module" src="/app.js"></script></body></html>

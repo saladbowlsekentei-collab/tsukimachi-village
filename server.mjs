@@ -1,0 +1,296 @@
+import http from 'node:http';
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { open } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { WebSocket, WebSocketServer } from 'ws';
+import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, view } from './game.mjs';
+import { MAX_PLAYERS } from './public/rules.js';
+import { HEADER, PART, VERSION, CHAT_VERSION, safetyNumber, verifyChallenge } from './public/secure.js';
+
+const assets = new Map(Object.entries({
+  '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'],
+  '/audio.js': ['audio.js','text/javascript'], '/mic.js': ['mic.js','text/javascript'],
+  '/rules.js': ['rules.js','text/javascript'], '/village.js': ['village.js','text/javascript'],
+  '/secure.js': ['secure.js','text/javascript'], '/seat.js': ['seat.js','text/javascript'],
+  '/private-call.js': ['private-call.js','text/javascript'],
+  '/push-to-talk.js': ['push-to-talk.js','text/javascript'],
+  '/captions.js': ['captions.js','text/javascript'],
+  '/speech-license.txt': ['speech-license.txt','text/plain'],
+  '/speech/worker.js': ['../node_modules/@lichess-org/vosk-browser/dist/vosk.worker.js','text/javascript'],
+  '/speech/vosk.wasm': ['../node_modules/@lichess-org/vosk-browser/dist/vosk.wasm','application/wasm'],
+  '/speech/ja-0.22.tar.gz': ['../.speech-model/ja-0.22.tar.gz','application/gzip'],
+}));
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const makeCode = () => Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
+const send = (ws, message) => ws.send(JSON.stringify(message));
+const allowedHost = host => /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '');
+const tokenShape = s => typeof s==='string' && /^[\w-]{43}$/.test(s);
+function validLogin(msg) {
+  const p=msg.peer;
+  return ['create','join','resume'].includes(msg.type) && typeof msg.name==='string' && msg.name.length<=32 &&
+    tokenShape(msg.admission) && p && Object.keys(p).length===4 && [p.identity,p.voice].every(v=>typeof v==='string' && /^[\w-]{87}$/.test(v)) &&
+    tokenShape(p.tag) && [msg.proof,p.signature].every(v=>typeof v==='string' && /^[\w-]{86}$/.test(v));
+}
+
+export function makeServer(publicOrigin = '') {
+  const external = publicOrigin ? new URL(publicOrigin) : null;
+  if (external && (external.protocol !== 'https:' || external.origin !== publicOrigin)) {
+    throw Error('PUBLIC_ORIGIN には https:// で始まるオリジンを指定してください。');
+  }
+  const acceptsHost = host => external ? host === external.host : allowedHost(host);
+  const server = http.createServer(async (req, res) => {
+    if (!acceptsHost(req.headers.host) || req.method !== 'GET') { res.writeHead(403).end(); return; }
+    const asset = assets.get(req.url.split('?')[0]);
+    if (!asset) { res.writeHead(404).end(); return; }
+    let file;
+    try {
+      file = await open(new URL('./public/' + asset[0], import.meta.url));
+      const {size}=await file.stat();
+      res.writeHead(200, {
+        'Content-Type': asset[1] + (asset[1].startsWith('text/')?'; charset=utf-8':''), 'Content-Length':size,
+        'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'microphone=(self), camera=(), geolocation=(), display-capture=()',
+        'Cross-Origin-Opener-Policy':'same-origin', 'Cross-Origin-Resource-Policy':'same-origin',
+        ...(external ? {'Strict-Transport-Security':'max-age=31536000'} : {}),
+        'Content-Security-Policy': req.url.split('?')[0]==='/speech/worker.js'
+          ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+          : "default-src 'self'; connect-src 'self' " + (external ? 'wss://' + external.host : 'ws://' + req.headers.host) + "; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      });
+      await pipeline(file.createReadStream(),res);
+    } catch { if(!res.headersSent && !res.destroyed)res.writeHead(500).end(); }
+    finally {await file?.close();}
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: HEADER+(MAX_PLAYERS-1)*PART, perMessageDeflate: false });
+  server.on('upgrade', (req, socket, head) => {
+    const origin = external?.origin ?? 'http://' + req.headers.host;
+    if (req.url !== '/live' || !acceptsHost(req.headers.host) || req.headers.origin !== origin || wss.clients.size >= 256) { socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
+  });
+  const stop = attachVillageSessions(wss);
+  server.on('close', () => { stop(); wss.close(); });
+  return server;
+}
+
+export function attachVillageSessions(wss) {
+  const rooms = new Map(), sessions = new Map(), sockets = new Map();
+  function sendState(room, player) {
+    const ws = sockets.get(player);
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const state = view(room, player);
+    if (room.phase === 'lobby' && player.id === room.host) {
+      state.joinRequests = [...room.joinRequests.values()].map(({id,name,number}) => ({id,name,number}));
+    }
+    send(ws, {type:'state', state});
+  }
+  function updateHost(room) {
+    const host = room.players.find(p => p.id === room.host);
+    if (host) sendState(room, host);
+  }
+  function push(room) {
+    if (room.phase !== 'lobby' || room.players.length >= MAX_PLAYERS || !room.players.length) {
+      for (const request of room.joinRequests.values()) request.reject('この村の入村受付は終了しました。');
+    }
+    for (const p of room.players) sendState(room, p);
+  }
+  function expire(room,p,now) {
+    sessions.delete(p.token);
+    leave(room,p,now);
+    sockets.delete(p);
+    if (!room.players.some(other => !other.left)) rooms.delete(room.code);
+  }
+  wss.on('connection', ws => {
+    let room, player, waiting, waitTimer;
+    const nonce=randomBytes(32).toString('base64url');
+    let authenticating=false;
+    const lastSeq={ [VERSION]:0, [CHAT_VERSION]:0 };
+    let commands = 0, frames = 0, windowStart = 0;
+    ws.heartbeat = true;
+    ws.on('pong', () => { ws.heartbeat = true; });
+    ws.on('error', () => ws.terminate());
+    const authTimer = setTimeout(() => { if (!player) ws.close(1008); }, 15_000);
+    function removeRequest() {
+      if (!waiting) return;
+      clearTimeout(waitTimer);
+      waiting.room.joinRequests.delete(waiting.id);
+      waiting = null;
+    }
+    function enter(r, p, msg) {
+      clearTimeout(authTimer);
+      room = r; player = p; player.connected = true; player.peer = msg.peer; room.host ??= p.id;
+      const previous = sockets.get(p);
+      sockets.set(p,ws);
+      previous?.close(4001, 'replaced');
+      send(ws,{type:'session', code:r.code, token:p.token});
+      advance(r,Date.now());
+      push(r);
+    }
+    function seatNewPlayer(r, msg) {
+      const p = addPlayer(r, msg.name);
+      p.token = randomBytes(32).toString('base64url');
+      sessions.set(p.token, {room:r, player:p});
+      enter(r,p,msg);
+    }
+    function requestSeat(r, msg, number) {
+      const name = checkNewPlayer(r,msg.name);
+      if (name !== msg.name) throw Error('名前の前後の空白を取り除いてください。');
+      const requests = [...r.joinRequests.values()];
+      if (requests.length >= MAX_PLAYERS) throw Error('入村申請が混み合っています。時間をおいてください。');
+      if (requests.some(q => q.name === name || q.identity === msg.peer.identity || q.voice === msg.peer.voice)) throw Error('同じ名前か端末からの入村申請があります。');
+      const id = randomBytes(16).toString('base64url');
+      const request = {
+        id, name, number, identity:msg.peer.identity, voice:msg.peer.voice,
+        approve() {
+          removeRequest();
+          if (ws.readyState === WebSocket.OPEN) seatNewPlayer(r,msg);
+          else updateHost(r);
+        },
+        reject(message) {
+          removeRequest();
+          if (ws.readyState === WebSocket.OPEN) { send(ws,{type:'denied',message}); ws.close(); }
+        },
+      };
+      clearTimeout(authTimer);
+      waiting = {room:r,id};
+      r.joinRequests.set(id,request);
+      waitTimer = setTimeout(() => {
+        request.reject('入村申請の時間が切れました。もう一度申請してください。'); updateHost(r);
+      }, 180_000);
+      send(ws,{type:'waiting'});
+      updateHost(r);
+    }
+    send(ws,{type:'challenge',nonce});
+    ws.on('message', async (data, binary) => {
+      const now = Date.now();
+      if (now - windowStart >= 1000) { commands = 0; frames = 0; windowStart = now; }
+      if (ws.readyState !== WebSocket.OPEN || (binary ? ++frames > 120 : ++commands > 20) || (player && sockets.get(player) !== ws)) { ws.close(1008); return; }
+      if (binary && frames > 40) return;
+      if (room && advance(room, now)) push(room);
+      if (binary) {
+        if (!player || data.length < HEADER+PART || (data.length-HEADER)%PART || !Object.hasOwn(lastSeq,data[0]) ||
+            data.readUInt32BE(1)!==room.turn || data.readUInt32BE(5)<=lastSeq[data[0]]) return;
+        lastSeq[data[0]]=data.readUInt32BE(5);
+        const seen=new Set();
+        for (let i=HEADER;i<data.length;i+=PART) {
+          const id=data[i], dest=room.players.find(p=>p.id===id);
+          if (!dest || seen.has(id) || !canHear(room,player,dest,data[0]===CHAT_VERSION?'text':'voice')) continue;
+          seen.add(id);
+          const peer = sockets.get(dest);
+          if (peer?.readyState === WebSocket.OPEN && peer.bufferedAmount < (data[0]===CHAT_VERSION?262_144:32_768)) {
+            const packet=Buffer.concat([data.subarray(0,HEADER),Buffer.from([player.id]),data.subarray(i+1,i+PART)]);
+            peer.send(packet);
+          }
+        }
+        return;
+      }
+      let msg;
+      try {
+        if (data.length>4096) { ws.close(1009); return; }
+        msg = JSON.parse(data.toString());
+        if (!msg || typeof msg !== 'object') throw Error();
+        if (!player) {
+          if (authenticating || !validLogin(msg)) { ws.close(1008); return; }
+          authenticating=true;
+          if (!await verifyChallenge(nonce,msg).catch(()=>false)) { ws.close(1008); return; }
+          const number = msg.type === 'join' ? await safetyNumber(msg.peer.identity) : null;
+          if (ws.readyState!==WebSocket.OPEN) return;
+          if (msg.type === 'resume') {
+            const saved = sessions.get(msg.token);
+            if (!saved || saved.room.code !== msg.code || saved.player.left || saved.player.peer.identity!==msg.peer.identity || saved.player.name!==msg.name ||
+                !timingSafeEqual(saved.room.admission,Buffer.from(msg.admission))) {
+              send(ws,{ type: 'expired', message: 'この端末の参加情報を確認できません。招待リンクから入村してください。' }); ws.close(1008); return;
+            }
+            enter(saved.room,saved.player,msg);
+          } else if (msg.type === 'join') {
+            const r = rooms.get(msg.code);
+            if (!r || !timingSafeEqual(r.admission,Buffer.from(msg.admission))) throw Error('招待リンクを確認してください。');
+            if (r.players.some(other=>other.peer.identity===msg.peer.identity || other.peer.voice===msg.peer.voice)) throw Error('この端末はすでに入村しています。');
+            requestSeat(r,msg,number);
+          } else {
+            if (rooms.size >= 100) throw Error('現在村がいっぱいです。時間をおいてお試しください。');
+            let code = makeCode(); while (rooms.has(code)) code = makeCode();
+            const r = newRoom(code,msg.voiceEnabled);
+            r.admission=Buffer.from(msg.admission);
+            r.joinRequests=new Map();
+            seatNewPlayer(r,msg);
+            rooms.set(r.code, r);
+          }
+          return;
+        }
+        if (msg.type === 'approve' || msg.type === 'decline') {
+          if (player.id !== room.host) throw Error('村主だけが操作できます。');
+          const request = room.joinRequests.get(msg.requestId);
+          if (room.phase !== 'lobby' || msg.turn !== room.turn || !request) throw Error('この入村申請は終了しました。');
+          if (msg.type === 'approve') request.approve();
+          else { request.reject('入村申請が見送られました。'); updateHost(room); }
+          return;
+        }
+        if (msg.type === 'leave') {
+          expire(room, player, now); push(room); send(ws,{type:'left'}); ws.close(); return;
+        }
+        // Night submissions acknowledge only the actor, including their timing.
+        const oldTurn = room.turn;
+        // Living players switch one shared destination for typed messages and (when enabled) voice.
+        const oldListeners = msg.type==='talkChannel' ? room.players.filter(p=>canHear(room,player,p,'text')) : [];
+        const oldPlayers = room.players;
+        act(room, player, msg, now);
+        if (msg.type === 'again') {
+          for (const previous of oldPlayers) {
+            if (!room.players.includes(previous)) sessions.delete(previous.token);
+          }
+        }
+        if (msg.type==='talkChannel') {
+          for(const p of room.players.filter(p=>p===player || oldListeners.includes(p) || canHear(room,player,p,'text'))){
+            sendState(room,p);
+          }
+        } else if (['choose','power'].includes(msg.type) && oldTurn === room.turn) sendState(room,player);
+        else push(room);
+      } catch (e) {
+        send(ws, { type: 'error', ...(['talkChannel','roomVoice'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
+        if (!player) ws.close(1008);
+      }
+    });
+    ws.on('close', () => {
+      clearTimeout(authTimer);
+      if (waiting) { const r = waiting.room; removeRequest(); updateHost(r); }
+      if (!player || sockets.get(player) !== ws) return;
+      sockets.delete(player); player.connected = false; player.offlineSince = Date.now(); push(room);
+    });
+  });
+  const tick = setInterval(() => {
+    const now = Date.now();
+    for (const room of rooms.values()) {
+      let changed = advance(room,now);
+      for (const p of [...room.players]) {
+        if (p.connected || p.left) continue;
+        const away = now - p.offlineSince;
+        if (away >= 120_000) { expire(room,p,now); changed = true; }
+        else if (room.host === p.id && away >= 15_000 && room.players.some(o => o.connected)) { changeHost(room); changed = true; }
+      }
+      if (changed) push(room);
+    }
+  }, 300);
+  const ping = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.heartbeat) { ws.terminate(); continue; }
+      ws.heartbeat = false; ws.ping();
+    }
+  }, 20_000);
+  tick.unref(); ping.unref();
+  return () => { clearInterval(tick); clearInterval(ping); };
+}
+
+export function startHostedServer(env) {
+  const render = env.RENDER === 'true' && env.RENDER_SERVICE_TYPE === 'web';
+  const origin = env.PUBLIC_ORIGIN || (render && env.RENDER_EXTERNAL_URL);
+  if (!origin) throw Error('月待ち村は外部サーバー用です。ホスティング先で PUBLIC_ORIGIN に公開用の HTTPS オリジンを設定してください。');
+  const server = makeServer(origin);
+  server.on('error', e => { console.error('起動できませんでした。', e.code); process.exitCode = 1; server.close(); });
+  return server.listen(Number(env.PORT || 4187), render ? '0.0.0.0' : '127.0.0.1', () => console.log('月待ち村  ' + origin));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { startHostedServer(process.env); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}

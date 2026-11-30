@@ -1,0 +1,305 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { act, addPlayer, advance, canHear, leave, newRoom, view } from '../game.mjs';
+import { lineup, roleCounts } from '../public/rules.js';
+
+const roomOf = (n=9) => {
+  const r = newRoom('TEST23');
+  for(let i=1;i<=n;i++) addPlayer(r,'参加者'+i);
+  return r;
+};
+const action = (r,p,type,extra={}) => act(r,p,{type,turn:r.turn,...extra},1000);
+function fixture(roles,phase='night') {
+  const r=roomOf(roles.length); r.phase=phase; r.day=1; r.deadline=1000; r.turn=1;
+  r.players.forEach((p,i)=>{p.role=roles[i];});return r;
+}
+function choose(r,seat,target) { action(r,r.players[seat-1],'choose',{target}); }
+function timeUp(r) { assert(advance(r,r.deadline)); }
+
+test('a lobby voice choice applies to every seat through the recap and rematch while text keeps its normal audiences',()=>{
+  const r=roomOf(7), [host,mate,tele,ghost,other]=r.players;
+  assert.equal(view(r,mate).voiceEnabled,true);
+  assert.throws(()=>action(r,mate,'roomVoice',{voiceEnabled:false}),/村主/);
+  assert.throws(()=>action(r,host,'roomVoice',{voiceEnabled:'off'}));
+  action(r,host,'roomVoice',{voiceEnabled:false});
+  action(r,host,'moderation',{...r.moderation,afterlifeVoice:true});
+  assert.equal(view(r,mate).chatChannel,'village');
+  action(r,host,'start');
+  assert.throws(()=>action(r,host,'roomVoice',{voiceEnabled:true}));
+  r.players.forEach((p,i)=>{p.role=['wolf','wolf','テレパシスト','citizen','citizen','citizen','citizen'][i];});
+  tele.fx.telepathy=host.id;ghost.alive=other.alive=false;
+  for(const phase of ['lobby','opening','day','appeal','defense','vote','night','judgment','ended']){
+    r.phase=phase;r.appealQueue=[host.id];
+    for(const p of r.players){
+      const v=view(r,p);
+      assert.equal(v.channel,null);assert.deepEqual(v.voicePeers,[]);
+      for(const dest of r.players)assert.equal(canHear(r,p,dest),false);
+    }
+    if(['day','appeal','defense'].includes(phase)){
+      action(r,host,'say',{text:'文字で発言'});action(r,host,'claim',{role:'seer'});
+      action(r,host,'report',{kind:'seer',target:mate.id,result:'white'});
+      assert.equal(view(r,mate).chat.at(-1).text,'文字で発言');
+      assert.throws(()=>action(r,ghost,'say',{text:'昼'}));
+    }
+    if(phase==='night'){
+      assert.deepEqual(view(r,ghost).chatPeers,[other.id]);assert.deepEqual(view(r,host).chatPeers,[mate.id]);
+      action(r,tele,'talkChannel',{channel:'wolves'});
+      assert.deepEqual(view(r,tele).chatPeers,[host.id,mate.id]);
+    }
+  }
+  assert.equal(view(r,ghost).chatChannel,'village');
+  action(r,host,'again');assert.equal(view(r,mate).voiceEnabled,false);
+  action(r,host,'roomVoice',{voiceEnabled:true});assert(canHear(r,host,mate));
+});
+
+test('moderated mornings enforce speaker turns, self-pass, host skip and discussion length',()=>{
+  const r=roomOf(5), [host,b,c,d,e]=r.players;
+  const settings={appeals:'first',seconds:90,discussion:4};
+  assert.throws(()=>action(r,b,'moderation',settings),/村主/);
+  assert.throws(()=>action(r,host,'moderation',{...settings,seconds:20}));
+  action(r,host,'moderation',settings);action(r,host,'start');
+  assert.equal(r.phase,'appeal');assert.deepEqual(r.appealQueue,[1,2,3,4,5]);assert.equal(r.deadline,91_000);
+  assert.equal(view(r,b).channel,null);assert(canHear(r,host,b));assert(!canHear(r,b,host));
+  for(const type of ['say','claim','nextSpeaker','vote'])assert.throws(()=>action(r,b,type,{text:'声',role:'seer'}));
+  action(r,host,'say',{text:'最初の発言'});assert.equal(r.chat[0].from,host.id);
+  const oldTurn=r.turn;
+  timeUp(r);assert(canHear(r,b,host));assert.throws(()=>act(r,host,{type:'nextSpeaker',turn:oldTurn},r.deadline));
+  action(r,b,'nextSpeaker');assert.equal(r.appealQueue[0],c.id);
+  c.connected=false;assert(advance(r,1001));assert.equal(r.appealQueue[0],d.id);
+  action(r,host,'nextSpeaker');assert.equal(r.appealQueue[0],e.id);
+  action(r,e,'nextSpeaker');assert.equal(r.phase,'day');assert.equal(r.deadline,241_000);
+  timeUp(r);timeUp(r);timeUp(r);assert.equal(r.phase,'day');assert.equal(r.day,2);
+  const daily=roomOf(5);
+  action(daily,daily.players[0],'moderation',{...settings,appeals:'daily'});action(daily,daily.players[0],'start');
+  for(let i=0;i<8;i++)timeUp(daily);
+  assert.equal(daily.day,2);assert.equal(daily.phase,'appeal');
+  const small=roomOf(5);
+  action(small,small.players[0],'moderation',{...settings,minPlayers:10});
+  action(small,small.players[0],'start');assert.equal(small.phase,'day');
+});
+
+test('public COs track independent, conflicting declarations and retractions without exposing roles',()=>{
+  const r=fixture(['citizen','wolf','seer','citizen','guard'],'day'), [a,b,c]=r.players;
+  for(const p of [a,b])action(r,p,'claim',{role:'seer'});
+  action(r,b,'claim',{role:'seer'});assert.equal(b.claims.length,1);
+  assert.deepEqual(view(r,c).players.slice(0,2).map(p=>[p.role,p.claims[0].role]),[[null,'seer'],[null,'seer']]);
+  action(r,a,'claim',{role:'guard'});action(r,a,'claim',{role:null});
+  assert.deepEqual(a.claims.map(c=>c.role),['seer','guard',null]);
+  assert.throws(()=>action(r,b,'claim',{role:'toString'}));
+  b.alive=false;assert.throws(()=>action(r,b,'claim',{role:'citizen'}));
+  r.phase='night';assert.throws(()=>action(r,c,'claim',{role:'wolf'}));
+  r.phase='ended';action(r,a,'again');
+  assert(r.players.every(p=>p.claims.length===0));assert.deepEqual(r.chat,[]);
+});
+
+test('host can prepare a custom village, wait for matching seats, and keep the configuration on rematch',()=>{
+  const room=roomOf(4), [host,guest]=room.players;
+  const counts=roleCounts(['wolf','seer','seer','guard','fox']);
+  const settings={preset:'custom',counts};
+  assert.throws(()=>action(room,guest,'preset',settings),/村主/);
+  action(room,host,'preset',settings);
+  assert.deepEqual(view(room,guest).customCounts,counts);
+  assert.throws(()=>action(room,host,'start'));
+  const fifth=addPlayer(room,'五人目'), extra=addPlayer(room,'六人目');
+  assert.throws(()=>action(room,host,'start'),/あと1人分/);
+  assert(room.players.every(p=>p.role===null));
+  leave(room,extra,1000);
+  fifth.connected=false;assert.throws(()=>action(room,host,'start'));fifth.connected=true;
+  action(room,host,'start');
+  assert.deepEqual(roleCounts(room.players.map(p=>p.role)),counts);
+  for (const seer of room.players.filter(p=>p.role==='seer')) {
+    assert.equal(seer.notes.length,1);
+    assert(room.players.some(other=>other!==seer && !['wolf','fox'].includes(other.role) && seer.notes[0].includes(other.name)));
+    assert(view(room,seer).players.every(p=>p.role===null));
+  }
+  assert.throws(()=>action(room,host,'preset',settings));
+  action(room,host,'vote');
+  const wolf=room.players.find(p=>p.role==='wolf');
+  for (const voter of room.players) choose(room,voter.id,voter===wolf?room.players.find(p=>p!==wolf).id:wolf.id);
+  assert.equal(room.winner,'妖狐');
+  action(room,host,'again');
+  assert.equal(room.preset,'custom');assert.deepEqual(room.customCounts,counts);
+  action(room,host,'preset',{preset:'standard'});action(room,host,'start');
+  assert.deepEqual(roleCounts(room.players.map(p=>p.role)),roleCounts(lineup(5,'standard')));
+});
+test('invalid compositions cannot overwrite the saved deck; twenty seats can play without a seer',()=>{
+  const room=roomOf(20), [host]=room.players;
+  const counts={...roleCounts([]),wolf:4,citizen:9,traitor:3,baker:2,fox:2};
+  action(room,host,'preset',{preset:'custom',counts});
+  const invalid=[null,[],{}, {...counts,extra:0}, {...counts,citizen:'9'}, {...counts,baker:-1},
+    {...counts,wolf:0}, {...counts,citizen:9.5}, {...counts,citizen:21}, {...counts,citizen:10},
+    {...roleCounts([]),citizen:3,wolf:1}, {...roleCounts([]),wolf:2,traitor:2,fox:1}];
+  for(const bad of invalid) {
+    assert.throws(()=>action(room,host,'preset',{preset:'custom',counts:bad}));
+    assert.deepEqual(room.customCounts,counts);
+  }
+  action(room,host,'start');
+  assert.deepEqual(roleCounts(room.players.map(p=>p.role)),counts);
+  assert(room.players.every(p=>!p.notes.length));
+});
+
+test('standard nine, role secrecy, initial white and host-only decisions',()=>{
+  const r=roomOf();
+  const [host,guest]=r.players;
+  assert.throws(()=>action(r,guest,'start'));
+  action(r,host,'start'); assert.equal(r.phase,'day');
+  assert.deepEqual(r.players.map(p=>p.role).sort(),lineup(9,'standard').sort());
+  const wolves=r.players.filter(p=>p.role==='wolf');
+  for(const p of r.players) {
+    const s=view(r,p);assert.equal(s.role,p.role);
+    assert.deepEqual(s.players.filter(o=>o.role).map(o=>o.id),p.role==='wolf'?wolves.map(w=>w.id):[]);
+    assert.equal(s.notes.length,p.role==='seer'?1:0);
+    assert(!('choices' in s));
+  }
+  assert.throws(()=>addPlayer(r,'途中参加'));assert.throws(()=>act(r,host,{type:'vote',turn:0},1001));
+});
+test('twenty seats can play, the twenty-first is refused, and a vacant seat can be reused',()=>{
+  const r = roomOf(20);
+  assert.throws(() => addPlayer(r,'21人目'), /満員/);
+  leave(r,r.players[19],1000);
+  assert.equal(addPlayer(r,'交代参加').id,20);
+  action(r,r.players[0],'start');
+  const count = role => r.players.filter(p => p.role === role).length;
+  assert.equal(count('wolf'),5);
+  assert.equal(count('citizen'),11);
+  for (const role of ['seer','guard','medium','traitor']) assert.equal(count(role),1);
+});
+test('every supported village size has the specified number of seats and wolves in each preset',()=>{
+  const wolfCounts = [1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5]; // 5 through 20 players
+  for (const preset of ['standard','baker','fox']) {
+    for (let count = preset === 'fox' ? 7 : 5; count <= 20; count++) {
+      const deck = lineup(count,preset);
+      assert.equal(deck.length,count);
+      assert.equal(deck.filter(role => role === 'wolf').length,wolfCounts[count-5]);
+      if (preset !== 'standard') assert.equal(deck.filter(role => role === preset).length,1);
+    }
+  }
+});
+test('lobby counts and absent players, preset limits and duplicate names',()=>{
+  const r=roomOf(4),[host]=r.players;
+  assert.throws(()=>action(r,host,'start'));assert.throws(()=>addPlayer(r,host.name));
+  assert.throws(()=>addPlayer(r,'   '));assert.throws(()=>addPlayer(r,'x'.repeat(17)));
+  const next=addPlayer(r,'新しい人'); next.connected=false;
+  assert.throws(()=>action(r,host,'start')); next.connected=true;
+  action(r,host,'preset',{preset:'fox'});assert.throws(()=>action(r,host,'start'));
+  action(r,host,'preset',{preset:'baker'});action(r,host,'start');
+  assert(r.log.some(v=>v.includes('パン'))); assert(r.players.some(p=>p.role==='baker'));
+});
+test('restricted voice matrix, including dead listeners',()=>{
+  const r=fixture(['wolf','wolf','traitor','citizen']);const [w1,w2,h,dead]=r.players; dead.alive=false;
+  assert(canHear(r,w1,w2)); assert(!canHear(r,w1,h));assert(!canHear(r,w1,dead));assert(!canHear(r,dead,w2));
+  r.phase='day';assert(canHear(r,h,dead));assert(!canHear(r,dead,h));
+  r.phase='vote';assert(!canHear(r,w1,w2));
+  for(const phase of ['lobby','ended']){r.phase=phase;assert(canHear(r,dead,h));}
+});
+test('a tie has one runoff, rematched ballots are secret and stale votes cannot carry over',()=>{
+  const r=fixture(['wolf','seer','guard','citizen','citizen'],'vote');
+  choose(r,1,2);choose(r,2,1);choose(r,3,1);choose(r,4,2);choose(r,5,3);
+  assert.equal(r.phase,'vote');assert.deepEqual(r.runoff.sort(),[1,2]);assert.equal(r.choices.size,0);
+  assert.throws(()=>choose(r,3,5));choose(r,1,2);choose(r,2,1);timeUp(r);
+  assert.equal(r.phase,'night');assert(r.players.every(p=>p.alive));
+});
+test('ballot history publishes final choices after the count, defends tied seats in order, then runs off once',()=>{
+  const r=fixture(['wolf','seer','guard','citizen','citizen'],'vote'), [a,b,c,d,e]=r.players;
+  r.moderation.defense=true;
+  choose(r,1,3);choose(r,1,2);choose(r,2,1);choose(r,3,1);choose(r,4,2);
+  assert.deepEqual(view(r,e).votes,[]);
+  choose(r,5,3);
+  const board=view(r,c);
+  assert.equal(r.phase,'defense');assert.equal(r.deadline,31_000);
+  assert.deepEqual(board.appealQueue,[1,2]);
+  assert.deepEqual(board.votes[0].rows.map(row=>row.target),[2,1,1,2,3]);
+  assert.equal(board.votes[0].runoff,false);assert.equal(board.choice,null);
+  assert(!('graveRows' in board.votes[0]));assert(!('recap' in board));
+  assert.throws(()=>choose(r,3,1));assert.throws(()=>action(r,d,'nextSpeaker'));
+  assert(canHear(r,a,e));assert(!canHear(r,e,a));assert.throws(()=>action(r,b,'say',{text:'先に話す'}));
+  action(r,a,'say',{text:'私が占い師です'});action(r,a,'nextSpeaker');
+  assert(canHear(r,b,e));timeUp(r);assert.equal(r.phase,'vote');assert.deepEqual(r.appealQueue,[]);
+  assert.throws(()=>choose(r,3,4));choose(r,1,2);choose(r,2,1);timeUp(r);
+  const [,runoff]=view(r,d).votes;
+  assert(runoff.runoff);assert.deepEqual(runoff.rows.map(row=>row.target),[2,1,null,null,null]);
+  assert.equal(r.phase,'night');assert.match(runoff.result,/見送り/);
+});
+test('disconnected defense candidates are skipped; grave ballots are attributed only at game end',()=>{
+  const r=fixture(['wolf','citizen','citizen','citizen','墓場の司祭','citizen'],'vote');
+  const [a,b,,,priest,f]=r.players;priest.alive=false;priest.fx.graveVote=true;
+  r.moderation.defense=true;
+  choose(r,1,2);choose(r,2,1);choose(r,3,2);choose(r,5,1);
+  b.connected=false;timeUp(r);
+  assert.deepEqual(view(r,a).appealQueue,[1,2]);
+  assert(!view(r,a).votes[0].rows.some(v=>v.voter===priest.id));
+  a.connected=false;assert(advance(r,1001));assert.equal(r.phase,'vote');
+  choose(r,6,1);timeUp(r);assert.equal(r.phase,'ended');
+  assert.deepEqual(view(r,f).votes[0].rows.at(-1),{voter:5,target:1});
+});
+test('living and dead have separate night audiences for every combination of voice and text settings',()=>{
+  const r=fixture(['wolf','wolf','蘇る人狼','citizen','citizen']);
+  const [wolf,mate,ghost,other,observer]=r.players;ghost.alive=other.alive=false;ghost.fx.reviveDay=3;
+  assert.equal(r.moderation.afterlifeVoice,false);assert.equal(r.moderation.afterlifeChat,true);
+  for(const text of [false,true])for(const voice of [false,true]){
+    Object.assign(r.moderation,{afterlifeChat:text,afterlifeVoice:voice});
+    const g=view(r,ghost);
+    assert.equal(g.channel,voice?'afterlife':null);assert.equal(g.chatChannel,text?'afterlife':null);
+    assert.deepEqual(g.voicePeers,voice?[other.id]:[]);assert.deepEqual(g.chatPeers,text?[other.id]:[]);
+    assert.deepEqual(view(r,wolf).voicePeers,[mate.id]);
+    for(const medium of ['voice','text']){
+      for(const p of [wolf,mate,observer]){
+        assert(!canHear(r,p,ghost,medium));assert(!canHear(r,ghost,p,medium));
+      }
+    }
+    assert.throws(()=>action(r,ghost,'talkChannel',{channel:'wolves'}));assert.throws(()=>action(r,wolf,'talkChannel',{channel:'afterlife'}));
+    assert.throws(()=>action(r,ghost,'say',{text:'夜の秘密'}));
+  }
+  other.alive=true;assert.deepEqual(view(r,ghost).chatPeers,[]);other.alive=false;
+  for(const phase of ['day','appeal','defense','vote','judgment','opening']){
+    r.phase=phase;r.appealQueue=[wolf.id];assert.equal(view(r,ghost).chatChannel,null);assert.equal(view(r,ghost).channel,null);
+  }
+  r.phase='lobby';
+  const flags={afterlifeChat:false,afterlifeVoice:true,defense:true};
+  assert.throws(()=>action(r,mate,'moderation',{...r.moderation,...flags}));
+  assert.throws(()=>action(r,wolf,'moderation',{...r.moderation,afterlifeVoice:'true'}));
+  action(r,wolf,'moderation',{...r.moderation,...flags});
+  r.phase='ended';action(r,wolf,'again');
+  for(const key of Object.keys(flags))assert.equal(r.moderation[key],flags[key]);
+});
+test('reports may contradict actual readings; recap contains resolved actions only after play and clears on rematch',()=>{
+  const r=fixture(['wolf','seer','guard','citizen','medium','citizen'],'day'), [a,b,c,d]=r.players;
+  action(r,a,'claim',{role:'seer'});action(r,a,'report',{kind:'seer',target:c.id,result:'black'});
+  action(r,d,'report',{kind:'medium',target:b.id,result:'white'});
+  action(r,c,'say',{text:'雑談は感想戦に入れない'});
+  for(const extra of [{kind:'seer',target:999,result:'black'},{kind:'scan',target:c.id,result:'white'},{kind:'medium',target:b.id,result:'wolf'}])assert.throws(()=>action(r,a,'report',extra));
+  assert.deepEqual(view(r,b).reports[0],{from:1,day:1,target:3,kind:'seer',result:'black'});
+  action(r,a,'vote');timeUp(r);assert.equal(r.phase,'night');
+  assert.throws(()=>action(r,a,'report',{kind:'seer',target:c.id,result:'white'}));
+  choose(r,1,2);choose(r,1,4);choose(r,2,1);choose(r,3,4);timeUp(r);
+  assert(d.alive);assert(!('recap' in view(r,c)));
+  action(r,a,'vote');choose(r,3,1);timeUp(r);assert.equal(r.phase,'ended');
+  const recap=view(r,c).recap.map(e=>e.text).join('\n');
+  assert.match(recap,/参加者1の自己申告（占い）：参加者3 は黒/);assert.match(recap,/護衛：参加者3 → 参加者4/);
+  assert.match(recap,/人狼の襲撃：参加者1 → 参加者4/);assert.doesNotMatch(recap,/人狼の襲撃：参加者1 → 参加者2/);
+  assert.match(recap,/襲撃を阻止：参加者4/);assert.match(recap,/参加者1 は人狼です/);assert.doesNotMatch(recap,/雑談/);
+  action(r,a,'again');assert.deepEqual(r.recap,[]);assert.deepEqual(r.reports,[]);assert.deepEqual(r.votes,[]);
+});
+test('role actions, private reading, guarding, fox immunity and simultaneous night outcomes',()=>{
+  const r=fixture(['wolf','seer','guard','fox','medium','citizen','citizen']);
+  assert.throws(()=>choose(r,3,3));assert.throws(()=>choose(r,5,1));choose(r,1,4);choose(r,2,1);timeUp(r);
+  assert(r.players[3].alive);assert(r.players[1].notes[0].includes('人狼です'));
+  assert.equal(view(r,r.players[5]).notes.length,0);
+  timeUp(r);timeUp(r);choose(r,1,5);choose(r,3,5);choose(r,2,4);timeUp(r);
+  assert(r.players[4].alive);assert(!r.players[3].alive);assert.equal(r.phase,'day');
+});
+test('medium receives execution result, only after votes, and end reveals seats',()=>{
+  const r=fixture(['wolf','medium','citizen','traitor','guard'],'vote');
+  choose(r,1,2);for(const p of r.players.slice(1))choose(r,p.id,1);
+  assert.equal(r.winner,'市民陣営');assert(r.players[1].notes[0].includes('人狼でした'));
+  assert(view(r,r.players[2]).players.every(p=>p.role));
+  action(r,r.players[0],'again');assert.equal(r.phase,'lobby');
+  assert(r.players.every(p=>!p.role && p.alive && !p.notes.length));assert(!r.winner);
+});
+test('human traitor counts for parity, living fox takes priority and dead players cannot act',()=>{
+  const r=fixture(['wolf','traitor','citizen','fox']);
+  leave(r,r.players[2],1);assert.equal(r.winner,'妖狐');
+  const s=fixture(['wolf','traitor','citizen']);leave(s,s.players[2],1);assert.equal(s.winner,'人狼陣営');
+  const u=fixture(['wolf','guard','citizen','citizen','citizen']);u.players[1].alive=false;
+  assert.throws(()=>choose(u,2,3));
+});

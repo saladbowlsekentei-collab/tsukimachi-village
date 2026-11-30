@@ -1,0 +1,19 @@
+{
+  "name": "tsukimachi-voice-werewolf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "prepare:speech": "python3 scripts/prepare-speech.py",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@lichess-org/vosk-browser": "0.0.3",
+    "ws": "8.21.0"
+  },
+  "overrides": { "@lichess-org/vosk-browser": { "uuid": "11.1.1" } }
+}

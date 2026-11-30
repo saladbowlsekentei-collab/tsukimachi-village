@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {WebSocket} from 'ws';
+import {attachVillageSessions} from '../server.mjs';
+import {CHAT_VERSION, HEADER, VERSION, header, newEndpoint, newIdentity, newSecret, openFrame, safetyNumber, sealFrame, signChallenge, verifyChallenge} from '../public/secure.js';
+import {join, login, request, sessionTests, type, waitFor} from './room-flow.mjs';
+
+// Use the production message handlers with two in-memory event queues per seat.
+// This fixture never creates an HTTP server, network socket, or listener.
+function memoryVillage(t) {
+  const hub = new EventEmitter();
+  hub.clients = new Set();
+  const stop = attachVillageSessions(hub);
+  t.after(() => { for (const ws of hub.clients) ws.close(); stop(); });
+  return {async open() {
+    const ws = new EventEmitter(), peer = new EventEmitter();
+    ws.send = data => setImmediate(() => peer.emit('message',Buffer.from(data),typeof data !== 'string'));
+    peer.send = data => setImmediate(() => ws.emit('message',Buffer.from(data),typeof data !== 'string'));
+    ws.ping = () => setImmediate(() => ws.emit('pong'));
+    peer.ping = () => setImmediate(() => peer.emit('pong'));
+    ws.close = peer.close = (code=1000) => {
+      if (peer.readyState !== WebSocket.OPEN) return;
+      peer.readyState = WebSocket.CLOSING;
+      setImmediate(() => { peer.emit('close',code); ws.emit('close',code); });
+      hub.clients.delete(peer);
+    };
+    peer.readyState = WebSocket.OPEN;
+    peer.bufferedAmount = 0;
+    hub.clients.add(peer);
+    const challenge = waitFor(ws,type('challenge'));
+    hub.emit('connection',peer);
+    return {ws,nonce:(await challenge).nonce};
+  }};
+}
+
+sessionTests(memoryVillage);
+
+test('a text-only village is created with the signed choice and relays only text until the host enables voice',async t=>{
+  const server=memoryVillage(t),secret=newSecret(),{ws,nonce}=await server.open();
+  const identity=await newIdentity(),endpoint=await newEndpoint(secret,'村主',identity);
+  const create={type:'create',name:'村主',voiceEnabled:false,peer:endpoint.peer,admission:endpoint.admission};
+  create.proof=await signChallenge(identity,nonce,create);
+  assert.equal(await verifyChallenge(nonce,{...create,voiceEnabled:true}),false);
+  const opening=waitFor(ws,m=>m.state?.phase==='lobby');
+  const owner={ws,code:(await request(ws,create,type('session'))).code};
+  assert.equal((await opening).state.channel,null);
+  const friend=await join(server,owner,'友達',secret);
+  const keys=await endpoint.link(owner.code,'友達',friend.endpoint.peer);
+  const seen=[];friend.ws.on('message',(buf,binary)=>{if(binary)seen.push(buf[0]);});
+  const sendPacket=async(turn,seq,version)=>ws.send(await sealFrame(header(turn,seq,version),1,[[2,keys.send]],new Uint8Array(1280)));
+  await sendPacket(0,1,VERSION);await sendPacket(0,1,CHAT_VERSION);
+  await request(ws,{type:'say',turn:0,text:'同期'},type('error'));
+  assert.deepEqual(seen,[CHAT_VERSION]);
+  const changed=waitFor(friend.ws,m=>m.state?.voiceEnabled===true);
+  const enabled=await request(ws,{type:'roomVoice',turn:0,voiceEnabled:true},m=>m.state?.voiceEnabled===true);
+  const turn=enabled.state.turn;assert(turn>0);assert.equal((await changed).state.channel,'village');
+  await sendPacket(0,2,VERSION);await sendPacket(turn,3,VERSION);
+  await request(ws,{type:'say',turn,text:'同期'},type('error'));assert.deepEqual(seen,[CHAT_VERSION,VERSION]);
+});
+
+test('the relay delivers afterlife text only to the other dead seat and drops muted audio and stale night frames',async t=>{
+  const server=memoryVillage(t),secret=newSecret();
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const host=await login(server,'create','村主',secret), seats=[host];
+  for(let i=2;i<=6;i++)seats.push(await join(server,host,'村人'+i,secret));
+  const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='day'));
+  host.ws.send(JSON.stringify({type:'start',turn:0}));
+  const states=(await Promise.all(started)).map(m=>m.state);
+  const wolf=states.find(s=>s.role==='wolf'), [first,second]=states.filter(s=>s.role!=='wolf');
+  async function next(state,phase){
+    now=state.deadline+1;
+    return (await request(host.ws,{type:'tick',turn:state.turn},m=>m.state?.phase===phase)).state;
+  }
+  async function vote(state,target){
+    const v=await next(state,'vote');
+    await request(seats[wolf.me-1].ws,{type:'choose',turn:v.turn,target},m=>m.state?.choice===target);
+    return next(v,'night');
+  }
+  const firstNight=await vote(states[0],first.me);
+  const day=await next(firstNight,'day'), night=await vote(day,second.me);
+  const sender=seats[first.me-1], receiver=seats[second.me-1], living=seats[wolf.me-1];
+  const linkTo=async s=>(await sender.endpoint.link(host.code,s.players[s.me-1].name,seats[s.me-1].endpoint.peer)).send;
+  const keys=[[second.me,await linkTo(second)],[wolf.me,await linkTo(wolf)]];
+  const from=first.players[first.me-1].name, rx=await receiver.endpoint.link(host.code,from,sender.endpoint.peer);
+  const heard=[], other=[];
+  receiver.ws.on('message',(buf,bin)=>{if(bin)heard.push(buf);});living.ws.on('message',(buf,bin)=>{if(bin)other.push(buf);});
+  const plain=new Uint8Array(1280), msg=new TextEncoder().encode(JSON.stringify(['afterlife','typed','夜だけの話']));
+  new DataView(plain.buffer).setUint16(0,msg.length);plain.set(msg,2);
+  const sendPacket=async(version,seq)=>sender.ws.send(await sealFrame(header(night.turn,seq,version),first.me,keys,plain));
+  await sendPacket(VERSION,1);await sendPacket(CHAT_VERSION,1);
+  await request(sender.ws,{type:'say',turn:night.turn,text:'通常のチャット'},type('error'));
+  assert.equal(heard.length,1);assert.equal(heard[0][0],CHAT_VERSION);assert.equal(heard[0][HEADER],first.me);
+  assert.deepEqual(new Uint8Array(await openFrame(heard[0],second.me,rx.receive)),plain);assert.equal(other.length,0);
+  await next(night,'day');await sendPacket(CHAT_VERSION,2);
+  await request(sender.ws,{type:'say',turn:night.turn,text:'翌朝'},type('error'));assert.equal(heard.length,1);
+});
+
+test('only the current host sees and decides pending requests, which get no seat or audio',async t=>{
+  const server=memoryVillage(t), secret=newSecret();
+  const owner=await login(server,'create','村主',secret);
+  const friend=await join(server,owner,'友達',secret);
+  const observed=[];
+  friend.ws.on('message',(data,binary)=>{ if (!binary) observed.push(JSON.parse(data)); });
+  const listed=waitFor(owner.ws,m=>m.state?.joinRequests?.length===1);
+  const guest=await login(server,'join','申請者',secret,owner.code,null,'waiting');
+  const messages=[];
+  guest.ws.on('message',(data,binary)=>messages.push(binary?'audio':JSON.parse(data).type));
+  const {state}=await listed, candidate=state.joinRequests[0];
+  assert.equal(candidate.number,await safetyNumber(guest.endpoint.peer.identity));
+  assert.equal(guest.token,undefined);
+  assert.deepEqual(state.players.map(p=>p.name),['村主','友達']);
+  const approve={type:'approve',turn:state.turn,requestId:candidate.id};
+  assert.match((await request(friend.ws,approve,type('error'))).message,/村主/);
+  const keys=await owner.endpoint.link(owner.code,'友達',friend.endpoint.peer);
+  const audio=waitFor(friend.ws,Buffer.isBuffer);
+  owner.ws.send(await sealFrame(header(state.turn,1),state.me,[[2,keys.send]],new Uint8Array(1280)));
+  await audio;
+  const handover=waitFor(friend.ws,m=>m.state?.host===m.state?.me && m.state?.joinRequests?.length===1);
+  await request(owner.ws,{type:'leave'},type('left'));
+  assert.equal((await handover).state.joinRequests[0].id,candidate.id);
+  assert(observed.every(m=>m.state?.me===m.state?.host || !m.state?.joinRequests));
+  assert.deepEqual(messages,[]);
+  const denied=waitFor(guest.ws,type('denied'));
+  friend.ws.send(JSON.stringify({...approve,type:'decline'}));
+  await denied;
+  assert.match((await request(friend.ws,approve,type('error'))).message,/終了/);
+  const pending=await login(server,'join','申請者',secret,owner.code,null,'waiting');
+  const cleared=waitFor(friend.ws,m=>m.state?.joinRequests?.length===0);
+  pending.ws.close();await cleared;
+});
+
+test('an unanswered application expires and cannot be approved after a new application',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const server=memoryVillage(t), secret=newSecret();
+  const owner=await login(server,'create','村主',secret);
+  const listed=waitFor(owner.ws,m=>m.state?.joinRequests?.length===1);
+  const guest=await login(server,'join','旅人',secret,owner.code,null,'waiting');
+  const old=(await listed).state.joinRequests[0].id;
+  const denied=waitFor(guest.ws,type('denied'),181_000);
+  t.mock.timers.tick(180_000);
+  assert.match((await denied).message,/時間/);
+  const listedAgain=waitFor(owner.ws,m=>m.state?.joinRequests?.some(q=>q.id!==old));
+  await login(server,'join','旅人',secret,owner.code,null,'waiting');
+  await listedAgain;
+  assert.match((await request(owner.ws,{type:'approve',turn:0,requestId:old},type('error'))).message,/終了/);
+});
+
+test('starting a match clears outstanding applications and closing the last seat closes its queue',async t=>{
+  const server=memoryVillage(t), secret=newSecret();
+  const owner=await login(server,'create','村主',secret);
+  for(let i=2;i<=5;i++) await join(server,owner,'参加'+i,secret);
+  const pending=await login(server,'join','未承認',secret,owner.code,null,'waiting');
+  const refusal=waitFor(pending.ws,type('denied'));
+  const {state}=await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='day');
+  assert.equal(state.players.length,5);
+  await refusal;
+  const host=await login(server,'create','別の村主',secret);
+  const waiting=await login(server,'join','旅人',secret,host.code,null,'waiting');
+  const closed=waitFor(waiting.ws,type('denied'));
+  await request(host.ws,{type:'leave'},type('left'));
+  await closed;
+});
