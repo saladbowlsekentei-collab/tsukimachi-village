@@ -6,6 +6,7 @@ import { createSeat, readSeat, forgetSeat } from './seat.js';
 import { PrivateCall, audienceChanged } from './private-call.js';
 import { bindPushToTalk } from './push-to-talk.js';
 import { LocalCaptions } from './captions.js';
+import {drawBoard, plannedCounts, publicBoard, remainingTime} from './board.js';
 
 const $ = id => document.getElementById(id);
 const node = (tag, text, css) => {
@@ -37,6 +38,44 @@ const captions=new LocalCaptions(renderVoice,notice);
 const voicePins=new Map();
 const speaks = new Map();
 let pendingLineup = null;
+let broadcast = null, boardSnapshot = null, boardKey = '', plannedKey = '';
+const broadcastKey = code => 'tsukimachi-board-window:' + code;
+function connectBroadcast(id) {
+  broadcast = new BroadcastChannel('tsukimachi-board-' + id);
+  broadcast.onmessage = ({data}) => {
+    if (data?.type === 'ready') publishBoard();
+  };
+}
+function publishBoard() {
+  broadcast?.postMessage({type: 'board', board: connected ? boardSnapshot : null});
+}
+$('openBroadcast').onclick = () => {
+  if (!('BroadcastChannel' in window)) { notice('配信用画面には、別ウィンドウ間の通信に対応したブラウザが必要です。'); return; }
+  const key = broadcastKey(state.code);
+  const id = broadcast?.name.slice('tsukimachi-board-'.length) || load(key) || crypto.randomUUID();
+  if (!broadcast) connectBroadcast(id);
+  save(key, id);
+  window.open('/broadcast#' + id, '_blank', 'popup,noopener,noreferrer,width=1280,height=720');
+};
+function updateBoard() {
+  const snapshot = publicBoard(state);
+  const key = JSON.stringify(snapshot);
+  const lobby = state.phase === 'lobby';
+  const root = $('gameBoard');
+  const enteringGame = root.hidden && !lobby;
+  root.hidden = lobby;
+  $('lobbyHeading').hidden = !lobby;
+  $('lobbyCount').textContent = state.players.length + ' ／ ' + MAX_PLAYERS + '人';
+  const id = load(broadcastKey(state.code));
+  if (id && !broadcast && 'BroadcastChannel' in window) connectBroadcast(id);
+  if (key !== boardKey) {
+    boardKey = key;
+    boardSnapshot = snapshot;
+    if (!lobby) drawBoard(root, snapshot);
+    publishBoard();
+  }
+  if (enteringGame) root.focus();
+}
 function notice(text, persist=false) {
   clearTimeout(toastTimer);
   $('message').textContent = text; $('message').hidden = !text;
@@ -83,6 +122,11 @@ function clearSound() {
   speaks.clear();
 }
 function exitRoom(eraseKey=true) {
+  if (session) save(broadcastKey(session.code), null);
+  boardSnapshot = null; boardKey = ''; plannedKey = '';
+  publishBoard(); broadcast?.close(); broadcast = null;
+  $('gameBoard').hidden = true;
+  $('previewSize').value = '';
   audienceVersion++;captionVersion++;captions.disable();localChat=[];moderationKey='';
   releaseMic();
   showWaiting(false);
@@ -134,7 +178,7 @@ function connect(first) {
       finishRequest(msg.message);
     } else if (msg.type === 'session') {
       showWaiting(false);
-      connected = true; retry = 0; session = {code:msg.code, token:msg.token, name:first.name};
+      connected = true; boardKey = ''; retry = 0; session = {code:msg.code, token:msg.token, name:first.name};
       save(storageKey(msg.code),JSON.stringify({...session,seatId:seat.id,secret:roomSecret})); history.replaceState(null,'','/?v='+msg.code); $('code').value='';notice('');
     } else if (msg.type === 'state') {
       if (pendingChannel && (msg.state.turn !== pendingChannel.turn || msg.state.chatChannel === pendingChannel.channel)) pendingChannel=null;
@@ -173,7 +217,7 @@ function connect(first) {
     pendingLineup=null;
     pendingChannel=null;pendingVoice=null;
     audienceVersion++;captions.discard();localChat=localChat.filter(m=>m.scope==='day');
-    connected = false; releaseMic(); voice.disable(); clearSound();call?.close();
+    connected = false; boardKey = ''; publishBoard(); releaseMic(); voice.disable(); clearSound();call?.close();
     if (e.code === 4001) { exitRoom(false); notice('別の画面で村に復帰しました。'); return; }
     if (e.code===1008) { exitRoom();notice('端末の認証を確認できません。招待リンクから入村してください。');return; }
     if (session) {
@@ -257,7 +301,7 @@ function updateLineupEditor() {
   for (const input of roleInputs.values()) input.disabled=!!pendingLineup;
 }
 function editLineup() {
-  const counts=state.customCounts ?? roleCounts(lineup(Math.max(state.preset==='fox'?7:5,state.players.length),state.preset));
+  const counts=state.customCounts ?? plannedCounts(state);
   for (const [id,input] of roleInputs) input.value=String(counts[id]??0);
   $('roleSearch').value='';$('roleGroup').value='すべて';
   $('lineupDialog').showModal();updateLineupEditor();
@@ -274,6 +318,61 @@ $('lineupForm').onsubmit=e=>{
   updateLineupEditor();
   send('preset',{preset:'custom',counts:state.catalogVersion>=3?Object.fromEntries(Object.entries(counts).filter(([,n])=>n)):counts});
 };
+for (const [id, name] of Object.entries(presets)) $('preset').append(option(name, id));
+$('preset').onchange = e => {
+  if (e.target.value === 'custom') { e.target.value = state.preset; editLineup(); }
+  else send('preset', {preset: e.target.value});
+};
+$('editCounts').onclick = editLineup;
+$('browseRoles').onclick = () => {
+  $('help').showModal(); $('guideSearch').focus(); $('guideSearch').scrollIntoView({block: 'start'});
+};
+$('previewSize').append(option('今の参加人数に合わせる', ''));
+for (let n = 5; n <= MAX_PLAYERS; n++) $('previewSize').append(option(n + '人', n));
+function compareLineups() {
+  const count = Number($('previewSize').value) || Math.max(5, state.players.length);
+  const list = node('dl');
+  for (const [id, name] of Object.entries(presets)) {
+    if (id === 'custom') continue;
+    list.append(node('dt', name));
+    if (id === 'fox' && count < 7) { list.append(node('dd', '7人から選べます')); continue; }
+    const entries = Object.entries(roleCounts(lineup(count, id))).filter(([, n]) => n > 0);
+    list.append(node('dd', entries.map(([role, n]) => roles[role][0] + ' ×' + n).join('、')));
+  }
+  $('presetComparison').replaceChildren(node('p', count + '人で遊ぶ場合'), list);
+}
+$('previewSize').onchange = compareLineups;
+function drawLineup() {
+  const lobby = state.phase === 'lobby';
+  $('lineupCard').hidden = !lobby;
+  if (!lobby) return;
+  const host = state.me === state.host;
+  $('lineupControls').hidden = !host;
+  $('preset').value = state.preset;
+  $('preset').disabled = $('editCounts').disabled = !connected;
+  $('preset').querySelector('[value="custom"]').hidden = !Object.hasOwn(state, 'customCounts');
+  $('editCounts').hidden = state.preset !== 'custom';
+  const key = JSON.stringify([state.preset, state.customCounts, state.players.length]);
+  if (key === plannedKey) return;
+  plannedKey = key;
+  const counts = plannedCounts(state);
+  $('plannedSeats').textContent = presets[state.preset] + '　／　本役職 ' + seatsIn(counts) + '人分';
+  const groups = [];
+  for (const [name, ids] of Object.entries(roleGroups)) {
+    const selected = ids.filter(id => counts[id] > 0);
+    if (!selected.length) continue;
+    const group = node('section'), rows = node('ul');
+    group.append(node('h3', name), rows);
+    for (const id of selected) {
+      const row = node('li'), details = node('details'), summary = node('summary');
+      summary.append(node('b', roles[id][0] + (overlays.has(id) ? '（サブ）' : '')), node('span', ' ×' + counts[id]));
+      details.append(summary, node('p', roles[id][1])); row.append(details); rows.append(row);
+    }
+    groups.push(group);
+  }
+  $('plannedRoles').replaceChildren(...groups);
+  compareLineups();
+}
 function drawAction() {
   const body=$('actionBody'); body.replaceChildren();
   const host = state.host === state.me, me = state.players.find(p=>p.id===state.me);
@@ -290,23 +389,8 @@ function drawAction() {
         row.append(field);field.select();notice('選択した招待リンクをコピーしてください。');
       }
     },'ghost')); body.append(row);
-    const label=node('label','配役');label.htmlFor='preset';
-    const select=node('select');select.id='preset';select.disabled=!host || !connected;
-    for (const [key,name] of Object.entries(presets)) {
-      if (key==='custom' && !Object.hasOwn(state,'customCounts')) continue;
-      const opt=node('option',name);opt.value=key;select.append(opt);
-    }
-    select.value=state.preset;
-    select.onchange=()=>{
-      if (select.value==='custom') {select.value=state.preset;editLineup();}
-      else send('preset',{preset:select.value});
-    };
-    const min=state.preset==='fox'?7:5, count=state.players.length, deckSize=Math.max(min,count);
+    const min=state.preset==='fox'?7:5, count=state.players.length;
     const custom=state.preset==='custom';
-    const counts=custom?state.customCounts:roleCounts(lineup(deckSize,state.preset));
-    const entries=Object.entries(counts).filter(([,n])=>n>0);
-    const total=seatsIn(counts);
-    body.append(label,select,node('p',total+'人の配役：'+entries.map(([k,n])=>roles[k][0]+'×'+n).join('、'),'lineup'));
     const voiceLabel=node('label','村全体のボイス');voiceLabel.htmlFor='roomVoice';
     const roomVoice=$('createVoice').cloneNode(true);roomVoice.id='roomVoice';
     roomVoice.value=(pendingVoice??(state.voiceEnabled!==false))?'on':'off';
@@ -319,8 +403,7 @@ function drawAction() {
     };
     body.append(voiceLabel,roomVoice);
     const actions=node('div',undefined,'row');
-    if (host && custom) actions.append(button('人数を編集',editLineup));
-    const issue=custom?customProblem(counts,count):count<min?'開始まであと'+(min-count)+'人です。':'';
+    const issue=custom?customProblem(state.customCounts,count):count<min?'開始まであと'+(min-count)+'人です。':'';
     const waiting=issue || (state.players.some(p=>!p.connected)?'離席中の参加者の復帰を待っています。':'');
     if (host) actions.append(button('ゲームを始める',()=>send('start'),'primary',!!waiting || pendingVoice!==null));
     body.append(actions,node('p',waiting || (host?'全員がそろったら開始してください。':'村主の開始を待っています。'),'hint'));
@@ -569,15 +652,13 @@ function renderVoice() {
   if(state.channel==='afterlife' && !state.chatChannel)$('captionHint').textContent='この村のあの世チャットは音声のみです。文字起こしは休止します。';
 }
 function clock() {
-  if (!state) return;
-  const s=Math.max(0,Math.ceil((state.deadline-Date.now())/1000));
-  $('clock').textContent=state.deadline?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
+  const clock = $('gameBoard').querySelector('.board-clock');
+  if (state && clock) clock.textContent = remainingTime(state.deadline);
 }
 function render() {
   updateLineupEditor();
   $('home').hidden=true; $('room').hidden=false;
-  $('day').textContent=(state.phase==='lobby'?'月待ち村':state.day+'日目')+'　/　'+state.code;
-  $('phase').textContent=({lobby:'村の待合室',appeal:'アピールタイム',day:'昼の議論',vote:state.runoff?'決選投票':'夕方の投票',defense:'決選前の弁明',opening:'最初の夜',judgment:'処理待ち',night:'夜の行動',ended:'ゲーム終了'})[state.phase];
+  updateBoard();drawLineup();
   $('count').textContent=state.phase==='lobby'?state.players.length+' / '+MAX_PLAYERS+'人':state.players.filter(p=>p.alive).length+'人生存';
   drawAction();drawModeration();drawPowers();drawRole();renderVoice();drawChat();drawClaims();drawRecords();clock();
   const requests=state.joinRequests || [];
@@ -662,9 +743,9 @@ $('verifyPeople').onclick=async()=>{
   $('fingerprints').replaceChildren(...items.flat());$('verifyDialog').showModal();
 };
 $('closeVerify').onclick=()=>$('verifyDialog').close();
-addEventListener('pagehide',()=>{captionVersion++;captions.disable();voice.disable();clearSound();});
+addEventListener('pagehide',()=>{broadcast?.postMessage({type:'board',board:null});captionVersion++;captions.disable();voice.disable();clearSound();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){captionVersion++;captions.discard();}});
-addEventListener('pageshow',renderVoice);
+addEventListener('pageshow',()=>{renderVoice();publishBoard();});
 function drawGuide(){
   const query=$('guideSearch').value.trim();$('guide').replaceChildren();
   for(const [group,ids] of Object.entries(roleGroups)){

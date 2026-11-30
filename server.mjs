@@ -11,6 +11,7 @@ import { HEADER, PART, VERSION, CHAT_VERSION, safetyNumber, verifyChallenge } fr
 
 const assets = new Map(Object.entries({
   '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'],
+  '/broadcast': ['broadcast.html','text/html'], '/broadcast.js': ['broadcast.js','text/javascript'], '/board.js': ['board.js','text/javascript'],
   '/audio.js': ['audio.js','text/javascript'], '/mic.js': ['mic.js','text/javascript'],
   '/rules.js': ['rules.js','text/javascript'], '/village.js': ['village.js','text/javascript'],
   '/secure.js': ['secure.js','text/javascript'], '/seat.js': ['seat.js','text/javascript'],

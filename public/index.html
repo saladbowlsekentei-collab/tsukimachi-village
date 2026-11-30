@@ -21,7 +21,17 @@
 <div class="facts"><span>5〜20人</span><span>音声で議論</span><span>登録不要</span></div></div></section>
 </div>
 <div id="room" hidden>
-<section class="room-top"><div><p class="subtitle" id="day"></p><h1 id="phase"></h1></div><div class="clock" id="clock" aria-label="残り時間"></div></section>
+<section class="room-top" id="lobbyHeading"><div><p class="subtitle">月待ち村</p><h1>村の待合室</h1></div><span id="lobbyCount"></span></section>
+<section id="gameBoard" class="game-board" aria-label="対戦盤面" tabindex="-1" hidden></section>
+<div class="capture-tools"><button type="button" class="ghost" id="openBroadcast" aria-describedby="captureHint">配信用画面を開く</button><p class="hint" id="captureHint">配信には、このボタンで開くウィンドウを指定してください。盤面だけを映す無音の画面です。夜の会話を配信に乗せたくないときは、配信ソフトでデスクトップ音声も切ってください。</p></div>
+<section class="card" id="lineupCard" aria-labelledby="lineupHeading">
+<div class="section-head"><h2 id="lineupHeading">この村の配役</h2><button type="button" class="ghost" id="browseRoles">全役職を見る</button></div>
+<p id="plannedSeats"></p><div id="plannedRoles" class="planned-roles"></div>
+<details class="compare-lineups"><summary>人数別に配役を見比べる</summary>
+<label for="previewSize">遊ぶ予定の人数</label><select id="previewSize"></select>
+<div id="presetComparison"></div></details>
+<div id="lineupControls"><label for="preset">村で使う配役</label><div class="row"><select id="preset"></select><button id="editCounts" type="button" class="secondary" hidden>人数を編集</button></div></div>
+</section>
 <nav class="room-nav" aria-label="村の画面内移動"><button type="button" data-jump="actionCard">進行</button><button type="button" data-jump="voiceCard">通話</button><button type="button" data-jump="chatCard">チャット</button><button type="button" data-jump="claimsCard">CO表</button><button type="button" id="jumpVotes" data-jump="votesCard" hidden>投票表</button></nav>
 <div class="columns"><div class="play">
 <section class="card" id="actionCard" tabindex="-1"><h2 id="actionTitle"></h2><p id="instruction"></p><div id="actionBody"></div><div id="powers"></div>
@@ -62,6 +72,8 @@
 <dialog id="help"><div class="section-head"><h2>遊び方</h2><button class="ghost" id="closeHelp">閉じる</button></div>
 <ol class="instructions">
 <li><b>友達と集まる</b><p>一人が村全体のボイスをオンかオフにして村をつくり、招待リンクを友達に渡します。オフの村は待合室から感想戦まで文字チャットで遊びます。村主は申請者の端末の確認番号を別の連絡手段で照合して承認します。5〜20人でゲームを始められます。</p></li>
+<li><b>待ちながら配役を確認する</b><p>「この村の配役」で役職名を押すと能力が読めます。「人数別に配役を見比べる」は誰でも試せます。実際の配役は村主が「村で使う配役」で選びます。</p></li>
+<li><b>対戦を配信する</b><p>開始すると参加画面の上に盤面が出ます。配信ソフトでは「配信用画面を開く」で開いた別ウィンドウを取り込みます。視聴者には日数、残り時間、座席、CO、開票結果が映ります。投票結果を押すと、一人ずつの投票先が開きます。</p></li>
 <li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。ボタンを押して話すほか、手入力や自分の声の文字起こしでも参加できます。CO表には名乗った役職と、誰が誰に白・黒を出したかが並びます。</p></li>
 <li><b>夕方は投票する</b><p>開票後に投票表が出ます。最多同票なら一度だけ決選投票を行います。村の設定によっては同票の人が一人30秒ずつ弁明します。再び同票なら処刑を見送ります。</p></li>
 <li><b>夜は仲間と話す</b><p>人狼は人狼の部屋で相談し、能力を使う人は45秒以内に対象を選びます。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
