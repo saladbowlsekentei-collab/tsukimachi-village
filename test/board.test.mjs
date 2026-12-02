@@ -47,15 +47,20 @@ test('all seats project the same board, including public CO and only resolved vo
     assert.deepEqual(publicBoard(state), first);
   }
   assert.deepEqual(Object.keys(first).sort(),
-    ['phase','title','day','deadline','speaker','result','lastVote','ballots','players','claims','reports','lineup'].sort());
+    ['phase','title','day','deadline','speaker','nextSpeaker','capacity','result','lastVote','ballots','players','claims','reports','lineup'].sort());
   assert.deepEqual(first.players[0], {id:1,name:'席0',alive:true,claim:'占い師'});
   assert.equal(first.players[1].alive, false);
   assert.match(first.lastVote, /処刑を見送り/);
   assert.deepEqual(first.ballots, [{voter:'席0',target:'席1',voided:false}]);
   assert.equal(first.speaker, null);
   assert(!JSON.stringify(first).includes(room.code));
-  room.phase = 'defense'; room.appealQueue = [3, 4];
-  assert.equal(publicBoard(view(room, room.players[0])).speaker, 3);
+  room.phase = 'defense'; room.appealQueue = [3, 2, 4, 5];
+  room.players[3].connected = false;
+  const turns = publicBoard(view(room, room.players[0]));
+  assert.equal(turns.speaker, 3);
+  assert.equal(turns.nextSpeaker, 5);
+  room.phase = 'day';
+  assert.equal(publicBoard(view(room, room.players[0])).nextSpeaker, null);
 });
 
 test('a mid-game capture gets declarations, withdrawals and self-reports from before it opened', () => {

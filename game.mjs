@@ -14,14 +14,21 @@ function roundData(){
     executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],abstain:[],continuation:null,resume:null,
     appealQueue:[],chat:[],chatSerial:0,votes:[],reports:[],recap:[]};
 }
-export function newRoom(code,voiceEnabled=true) {
+function checkCapacity(capacity, occupied = 0) {
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_PLAYERS) throw Error('定員は1〜20人から選んでください。');
+  if (capacity < occupied) throw Error('定員は、現在の参加者'+occupied+'人以上にしてください。');
+}
+export function newRoom(code,voiceEnabled=true,{capacity=MAX_PLAYERS,counts={}}={}) {
   if(typeof voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
-  return {code,voiceEnabled,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{},
+  checkCapacity(capacity);
+  const issue = draftProblem(counts);
+  if (issue) throw Error(issue);
+  return {code,voiceEnabled,capacity,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{...counts},
     moderation:{appeals:'off',minPlayers:5,seconds:60,discussion:3,defense:false,afterlifeChat:true,afterlifeVoice:false}, ...roundData()};
 }
 export function checkNewPlayer(room, name) {
   if (room.phase !== 'lobby') throw Error('この村ではすでにゲームが始まっています。');
-  if (room.players.length >= MAX_PLAYERS) throw Error('この村は満員です。');
+  if (room.players.length >= room.capacity) throw Error('この村は満員です。');
   if (typeof name !== 'string' || !name.trim() || [...name.trim()].length > 16 || /[\p{Cc}\p{Cf}]/u.test(name)) throw Error('名前は1〜16文字で入力してください。');
   name = name.trim();
   if (room.players.some(p => p.name === name)) throw Error('同じ名前の参加者がいます。別の名前を入力してください。');
@@ -256,6 +263,11 @@ export function act(room,p,msg,now) {
     return;
   }
   if (room.host !== p.id) throw Error('村主だけが操作できます。');
+  if (msg.type === 'capacity' && room.phase === 'lobby') {
+    checkCapacity(msg.capacity, room.players.length);
+    room.capacity = msg.capacity;
+    return;
+  }
   if(msg.type==='roomVoice' && room.phase==='lobby'){
     if(typeof msg.voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
     if(room.voiceEnabled!==msg.voiceEnabled){
@@ -295,7 +307,7 @@ export function act(room,p,msg,now) {
 }
 export function view(r,p) {
   const ended=r.phase==='ended', play=!!p.role, options=actions(r,p), night=['night','opening'].includes(r.phase);
-  return {code:r.code,voiceEnabled:r.voiceEnabled,phase:r.phase,turn:r.turn,day:r.day,deadline:r.deadline,host:r.host,preset:r.preset,customCounts:r.customCounts,
+  return {code:r.code,voiceEnabled:r.voiceEnabled,capacity:r.capacity,phase:r.phase,turn:r.turn,day:r.day,deadline:r.deadline,host:r.host,preset:r.preset,customCounts:r.customCounts,
     catalogVersion:3,winner:r.winner,log:r.log,chat:r.chat,moderation:r.moderation,appealQueue:speakingTurn(r.phase)?r.appealQueue:[],
     reports:r.reports,votes:r.votes.map(({graveRows,rows,...round})=>({...round,rows:ended?[...rows,...graveRows]:rows})),
     ...(ended?{recap:r.recap}:{}),

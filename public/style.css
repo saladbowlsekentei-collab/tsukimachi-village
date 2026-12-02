@@ -52,6 +52,10 @@ ul,ol{list-style:none;padding:0}
 .intro{font:500 clamp(1.25rem,2.2vw,2rem)/1.8 var(--serif);letter-spacing:.13em}
 .entry{background:var(--paper);display:grid;align-content:center;padding:3rem clamp(1.5rem,5vw,6rem)}
 .entry-inner{width:100%;max-width:27rem;margin:auto}
+#entryFields{border:0;min-width:0;padding:0;margin:0}
+.entry-lineup{display:grid;gap:.35rem;justify-items:start;margin:.7rem 0}
+.entry-lineup .subtle{overflow-wrap:anywhere}
+#lobbyCapacity{max-width:9rem;margin-bottom:.65rem}
 .entry h2{font:700 2.1rem/1.25 var(--serif);margin:0 0 1.4rem;letter-spacing:.04em}
 .entry h3{font:700 1.25rem/1.35 var(--serif);margin-bottom:.6rem}
 .switch{display:flex;padding:4px;background:#e9ece2;border-radius:9px;margin:0 0 1.4rem}
@@ -103,6 +107,13 @@ ul,ol{list-style:none;padding:0}
 
 /* Workspace and panes */
 #workspace{min-width:0;min-height:0;overflow:auto;scrollbar-gutter:stable;display:flex;flex-direction:column}
+.speaker-strip{position:sticky;top:0;z-index:3;flex:none;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem clamp(1rem,3vw,3.8rem);color:#fffbea;background:#244c40;border-bottom:3px solid #c8b976}
+.speaker-strip.my-turn{background:#f7e6a9;color:#263b31;border-color:#997a30}
+.speaker-announcement{min-width:0;display:flex;gap:.15rem .9rem;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere}
+#speakerLabel,.speaker-clock small{font-size:.84rem;font-weight:700}
+#speakerName{font-size:clamp(1.2rem,2.7vw,1.9rem);line-height:1.3}
+#speakerNext{font-size:.95rem}
+.speaker-clock{flex:none;display:grid;justify-items:end;font-variant-numeric:tabular-nums}
 .pane{padding:clamp(1.1rem,2.5vw,2.5rem) clamp(1rem,3vw,3.8rem) 1.7rem;flex:1 0 auto;display:flex;flex-direction:column;gap:1.1rem}
 .pane-head,.card-head,.line,.tool-row{display:flex;justify-content:space-between;align-items:center;gap:.7rem}
 .pane-head{min-height:3.25rem}
@@ -326,6 +337,8 @@ dialog dd{margin:0}
 .board-timer{text-align:right;flex:none}
 .board-timer span,.board-timer strong{display:block}
 .board-clock{font:600 clamp(1.7rem,3.6vw,3rem)/1.15 "IBM Plex Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+.board-speaking{display:flex;gap:.25rem 1rem;align-items:baseline;flex-wrap:wrap;color:var(--accent);overflow-wrap:anywhere}
+.board-speaking strong{font-size:clamp(1.2rem,2.3vw,1.8rem)}
 .board-caption{margin:1rem 0 .6rem}
 .board-caption h2{font:700 1.12rem var(--serif)}
 .board-caption span{color:#ebe6d1;font-size:.95rem}
@@ -409,6 +422,9 @@ dialog dd{margin:0}
   .broadcast-page main{padding:.5rem}
 }
 @media(max-width:680px){
+  .speaker-announcement{display:block}
+  #speakerName{margin-left:.45rem}
+  #speakerNext{display:block}
   .shell{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
   .rail{grid-row:2;padding:0 0 env(safe-area-inset-bottom);z-index:2}
   .brand,.rail-footer{display:none}

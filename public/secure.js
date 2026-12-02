@@ -21,6 +21,7 @@ const statement = (name,peer) => text('tsukimachi/person/1',name,peer.identity,p
 export function challengeText(nonce,msg) {
   const fields=['tsukimachi/login/1',nonce,msg.type,msg.code || '',msg.name,msg.token || '',msg.admission,msg.peer];
   if(msg.type==='create' && msg.voiceEnabled!==undefined)fields.push(msg.voiceEnabled);
+  if(msg.type==='create' && (msg.capacity!==undefined || msg.counts!==undefined))fields.push({capacity:msg.capacity,counts:msg.counts});
   return text(...fields);
 }
 export const signChallenge = async (identity,nonce,msg) => encode(await subtle.sign(signatureAlgorithm,identity.privateKey,challengeText(nonce,msg)));

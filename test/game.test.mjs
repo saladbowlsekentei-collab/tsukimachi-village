@@ -9,6 +9,21 @@ const roomOf = (n=9) => {
   return r;
 };
 const action = (r,p,type,extra={}) => act(r,p,{type,turn:r.turn,...extra},1000);
+test('capacity and role counts are independent lobby settings and survive a rematch',()=>{
+  for (const capacity of [0,21,2.5,'5',null]) assert.throws(()=>newRoom('TEST23',true,{capacity}),/定員/);
+  assert.throws(()=>newRoom('TEST23',true,{counts:{wolf:-1}}),/人数/);
+  const counts={citizen:4,wolf:1};
+  const room=newRoom('TEST23',false,{capacity:8,counts});
+  const host=addPlayer(room,'村主');
+  for(let n=2;n<=5;n++) addPlayer(room,'席'+n);
+  action(room,host,'start');
+  assert.equal(room.phase,'day');
+  assert.throws(()=>action(room,host,'capacity',{capacity:12}));
+  room.phase='ended';
+  action(room,host,'again');
+  assert.equal(room.capacity,8);
+  assert.deepEqual(room.customCounts,counts);
+});
 function standardRoom(n=9) {
   const r = roomOf(n);
   action(r,r.players[0],'preset',{preset:'custom',counts:roleCounts(lineup(n,'standard'))});

@@ -90,7 +90,7 @@ export function attachVillageSessions(wss) {
     if (host) sendState(room, host);
   }
   function push(room) {
-    if (room.phase !== 'lobby' || room.players.length >= MAX_PLAYERS || !room.players.length) {
+    if (room.phase !== 'lobby' || room.players.length >= room.capacity || !room.players.length) {
       for (const request of room.joinRequests.values()) request.reject('この村の入村受付は終了しました。');
     }
     for (const p of room.players) sendState(room, p);
@@ -211,7 +211,7 @@ export function attachVillageSessions(wss) {
           } else {
             if (rooms.size >= 100) throw Error('現在村がいっぱいです。時間をおいてお試しください。');
             let code = makeCode(); while (rooms.has(code)) code = makeCode();
-            const r = newRoom(code,msg.voiceEnabled);
+            const r = newRoom(code,msg.voiceEnabled,{capacity:msg.capacity, counts:msg.counts});
             r.admission=Buffer.from(msg.admission);
             r.joinRequests=new Map();
             seatNewPlayer(r,msg);

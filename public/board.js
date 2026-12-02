@@ -11,10 +11,18 @@ const phases = {
   defense: '決選前の弁明', vote: '夕方の投票', night: '夜の行動', judgment: '結果待ち', ended: 'ゲーム終了',
 };
 
+export function speakingOrder(state) {
+  if (!['appeal', 'defense'].includes(state.phase)) return [];
+  const seats = state.appealQueue.map(id => state.players.find(p => p.id === id));
+  if (!seats[0]?.alive || !seats[0].connected) return [];
+  return seats.filter(p => p?.alive && p.connected);
+}
+
 // This is the entire payload sent to the capture window. Never forward a seat's view.
 export function publicBoard(state) {
   const {phase, players} = state;
   const lastVote = state.votes?.at(-1);
+  const [speaker, next] = speakingOrder(state);
   const names = new Map(players.map(p => [p.id, p.name]));
   const declarations = players.flatMap(p => p.claims.map((event, i) => ({
     name: p.name, event, previous: p.claims[i - 1], index: i,
@@ -24,7 +32,8 @@ export function publicBoard(state) {
   return {
     phase, title: phase === 'vote' && state.runoff ? '決選投票' : phases[phase],
     day: state.day, deadline: state.deadline,
-    speaker: ['appeal', 'defense'].includes(phase) ? state.appealQueue[0] : null,
+    speaker: speaker?.id ?? null, nextSpeaker: next?.id ?? null,
+    capacity: state.capacity,
     result: phase === 'ended' ? (state.winner === '全滅' ? '村は全滅しました' : state.winner + 'の勝利') : '',
     lastVote: lastVote ? lastVote.day + '日目・' + (lastVote.runoff ? '決選' : '開票') + '　' + lastVote.result : '',
     ballots: (lastVote?.rows || []).map(({voter, target, voided}) => ({
@@ -110,6 +119,16 @@ export function drawBoard(root, board) {
   const title = element('div', 'board-title');
   title.append(element('p', 'board-day', '月待ち村' + (board.day ? '　／　' + board.day + '日目' : '')),
     element('h1', '', board.title));
+  const current = board.players.find(p => p.id === board.speaker);
+  if (current) {
+    const turn = element('div', 'board-speaking');
+    turn.append(element('strong', '', 'いま話す人　' + current.name));
+    if (board.nextSpeaker !== undefined) {
+      const next = board.players.find(p => p.id === board.nextSpeaker);
+      turn.append(element('span', '', next ? '次に話す人　' + next.name : 'このあと　' + (board.phase === 'defense' ? '決選投票' : '自由討論')));
+    }
+    title.append(turn);
+  }
   heading.append(title);
   if (board.deadline) {
     const timer = element('div', 'board-timer');
@@ -119,7 +138,7 @@ export function drawBoard(root, board) {
   const tally = board.players.filter(p => p.alive).length;
   const roster = element('section', 'board-roster');
   const caption = element('div', 'board-caption');
-  caption.append(element('h2', '', '参加者'), element('span', '', lobby ? board.players.length + '人' : '生存 ' + tally + '人 ／ 全' + board.players.length + '人'));
+  caption.append(element('h2', '', '参加者'), element('span', '', lobby ? board.players.length + '人' + (board.capacity ? ' ／ 定員 ' + board.capacity + '人' : '') : '生存 ' + tally + '人 ／ 全' + board.players.length + '人'));
   const seats = element('ul', 'board-seats');
   for (const p of board.players) {
     const seat = element('li', 'board-seat');
