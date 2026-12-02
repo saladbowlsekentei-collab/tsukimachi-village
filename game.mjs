@@ -18,12 +18,10 @@ function checkCapacity(capacity, occupied = 0) {
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_PLAYERS) throw Error('定員は1〜20人から選んでください。');
   if (capacity < occupied) throw Error('定員は、現在の参加者'+occupied+'人以上にしてください。');
 }
-export function newRoom(code,voiceEnabled=true,{capacity=MAX_PLAYERS,counts={}}={}) {
+export function newRoom(code,voiceEnabled=true,{capacity=MAX_PLAYERS}={}) {
   if(typeof voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
   checkCapacity(capacity);
-  const issue = draftProblem(counts);
-  if (issue) throw Error(issue);
-  return {code,voiceEnabled,capacity,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{...counts},
+  return {code,voiceEnabled,capacity,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{},
     moderation:{appeals:'off',minPlayers:5,seconds:60,discussion:3,defense:false,afterlifeChat:true,afterlifeVoice:false}, ...roundData()};
 }
 export function checkNewPlayer(room, name) {

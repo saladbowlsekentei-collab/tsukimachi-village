@@ -53,8 +53,6 @@ ul,ol{list-style:none;padding:0}
 .entry{background:var(--paper);display:grid;align-content:center;padding:3rem clamp(1.5rem,5vw,6rem)}
 .entry-inner{width:100%;max-width:27rem;margin:auto}
 #entryFields{border:0;min-width:0;padding:0;margin:0}
-.entry-lineup{display:grid;gap:.35rem;justify-items:start;margin:.7rem 0}
-.entry-lineup .subtle{overflow-wrap:anywhere}
 #lobbyCapacity{max-width:9rem;margin-bottom:.65rem}
 .entry h2{font:700 2.1rem/1.25 var(--serif);margin:0 0 1.4rem;letter-spacing:.04em}
 .entry h3{font:700 1.25rem/1.35 var(--serif);margin-bottom:.6rem}

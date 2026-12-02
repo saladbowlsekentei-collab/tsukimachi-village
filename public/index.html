@@ -28,18 +28,13 @@
 <section class="entry"><div class="entry-inner"><h2>村の入口</h2>
 <div class="switch" id="entryTabs" aria-label="入村方法"><button id="createTab" type="button" aria-pressed="true">村をつくる</button><button id="joinTab" type="button" aria-pressed="false">村に入る</button></div>
 <form id="entryForm"><fieldset id="entryFields"><legend class="sr">村の準備と入村</legend>
-<div id="createPlan">
-<div class="entry-lineup"><h3>この村の配役</h3>
-<p id="createLineupSummary" aria-live="polite">全役職 0人</p>
-<button type="button" id="createLineup" class="secondary">役職と人数を選ぶ</button>
-<p class="subtle">空のまま村を作れます。配役は開始前ならいつでも変更できます。</p></div>
-<label for="createCapacity">村の定員（任意）</label><select id="createCapacity" aria-describedby="capacityHint"><option value="">今は決めない</option></select>
-<p class="subtle" id="capacityHint">指定しない場合は、村主を含めて20人まで入れます。</p>
-<div id="createRecommendations"></div></div>
 <label for="name">ニックネーム</label><input id="name" name="name" autocomplete="nickname" required maxlength="32" placeholder="村で呼ばれたい名前">
+<div id="createCapacityField">
+<label for="createCapacity">村の定員（任意）</label><select id="createCapacity" aria-describedby="capacityHint"><option value="">今は決めない</option></select>
+<p class="subtle" id="capacityHint">指定しない場合は、村主を含めて20人まで入れます。</p></div>
 <div id="createVoiceField"><label for="createVoice">村全体のボイス</label><select id="createVoice"><option value="on">オン（ボイス＋文字チャット）</option><option value="off">オフ（文字チャットのみ）</option></select></div>
 <div id="codeField" hidden><label for="code">招待リンク</label><input id="code" name="invite" type="password" placeholder="届いたリンクを貼り付け" maxlength="512" autocomplete="off" spellcheck="false"></div>
-<p id="entryHint" class="hint">村をつくると、友達に渡せる招待リンクをコピーできます。</p>
+<p id="entryHint" class="hint">村を作ったあと、待合室で配役を選んだり、友達を招待したりできます。</p>
 <button id="enter" class="primary">村をつくる</button></fieldset></form>
 <div id="waiting" hidden><h3 tabindex="-1" id="waitingTitle">村主の承認を待っています</h3><p>この端末の確認番号を、普段使っている連絡手段で村主に伝えてください。</p><p><strong id="waitingNumber"></strong></p><button type="button" class="ghost" id="cancelRequest">申請を取り消す</button></div>
 <div class="facts"><span>5〜20人</span><span>音声で議論</span><span>登録不要</span></div></div></section>
@@ -115,9 +110,9 @@
 <p id="plannedSeats"></p><button id="editCounts" type="button" class="primary">役職と人数を選ぶ</button>
 <div id="plannedRoles" class="planned-roles"></div>
 <label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
-<div id="lobbyRecommendations"><details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役を見る</summary>
+<details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役を見る</summary>
 <label for="previewSize">何人で遊ぶ例を見る？</label><select id="previewSize"></select>
-<div id="presetComparison"></div></details></div>
+<div id="presetComparison"></div></details>
 </section>
 <section class="card" id="votesCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">投票表</h2><span class="subtle">開票済みの結果</span></div><p class="subtle">開票した回から、各人の投票先を表示します。役職による票数の補正は集計時に適用されます。</p><div id="voteRounds"></div></section>
 <section class="card" id="recapCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">感想戦</h2><span class="subtle">日ごとの振り返り</span></div><p class="subtle">CO・自己申告と、実際に起きたことを日ごとに振り返れます。</p><div id="recapDays"></div></section>

@@ -40,7 +40,7 @@ test('a host can leave the capacity open, save one role, and clear all roles as 
   const server = memoryVillage(t), secret = newSecret();
   const {ws, nonce} = await server.open();
   const identity = await newIdentity(), endpoint = await newEndpoint(secret, '村主', identity);
-  const msg = {type:'create', name:'村主', voiceEnabled:false, counts:{}, peer:endpoint.peer, admission:endpoint.admission};
+  const msg = {type:'create', name:'村主', voiceEnabled:false, peer:endpoint.peer, admission:endpoint.admission};
   msg.proof = await signChallenge(identity, nonce, msg);
   const first = waitFor(ws, m => m.state?.phase === 'lobby');
   const owner = {ws, code:(await request(ws, msg, type('session'))).code};
@@ -56,7 +56,7 @@ test('a host can leave the capacity open, save one role, and clear all roles as 
   assert.equal((await cleared).state.players.length, 2);
 });
 
-test('the signed creation plan arrives in the first state; changing capacity enforces admission immediately',async t=>{
+test('creation honors the signed capacity and starts with zero roles even for older clients',async t=>{
   const server=memoryVillage(t), secret=newSecret(), {ws,nonce}=await server.open();
   const identity=await newIdentity(), endpoint=await newEndpoint(secret,'村主',identity);
   const counts={wolf:1,'双子':1};
@@ -68,7 +68,8 @@ test('the signed creation plan arrives in the first state; changing capacity enf
   const owner={ws,code:(await request(ws,msg,type('session'))).code};
   const state=(await first).state;
   assert.equal(state.capacity,2);
-  assert.deepEqual(state.customCounts,counts);
+  assert.deepEqual(state.customCounts,{});
+  assert.deepEqual((await saveLineup(ws,counts)).state.customCounts,counts);
   const friend=await join(server,owner,'友達',secret);
   assert.match((await login(server,'join','もう一人',secret,owner.code,null,'error')).response.message,/満員/);
   assert.match((await request(friend.ws,{type:'capacity',turn:0,capacity:5},type('error'))).message,/村主/);

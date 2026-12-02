@@ -211,7 +211,7 @@ export function attachVillageSessions(wss) {
           } else {
             if (rooms.size >= 100) throw Error('現在村がいっぱいです。時間をおいてお試しください。');
             let code = makeCode(); while (rooms.has(code)) code = makeCode();
-            const r = newRoom(code,msg.voiceEnabled,{capacity:msg.capacity, counts:msg.counts});
+            const r = newRoom(code,msg.voiceEnabled,{capacity:msg.capacity});
             r.admission=Buffer.from(msg.admission);
             r.joinRequests=new Map();
             seatNewPlayer(r,msg);

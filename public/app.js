@@ -71,7 +71,6 @@ const sfx = new SoundEffects();
 const voicePins = new Map();
 const speaks = new Map();
 let pendingLineup = null;
-let createCounts = {};
 let broadcast = null, boardSnapshot = null, boardKey = '', plannedKey = '';
 const broadcastKey = code => 'tsukimachi-board-window:' + code;
 
@@ -309,14 +308,9 @@ function setMode(next) {
   $('codeField').hidden = mode !== 'join';
   $('code').required = mode === 'join';
   $('createVoiceField').hidden = mode !== 'create';
-  $('createPlan').hidden = mode !== 'create';
-  if (!state) {
-    $('createRecommendations').append($('lineupExamples'));
-    drawCreatePlan();
-    compareLineups();
-  }
+  $('createCapacityField').hidden = mode !== 'create';
   $('enter').textContent = mode === 'join' ? '入村を申請する' : '村をつくる';
-  $('entryHint').textContent = mode === 'join' ? '友達から届いた招待リンクで申請し、村主の承認を待ちます。' : '村をつくると、友達に渡せる招待リンクをコピーできます。';
+  $('entryHint').textContent = mode === 'join' ? '友達から届いた招待リンクで申請し、村主の承認を待ちます。' : '村を作ったあと、待合室で配役を選んだり、友達を招待したりできます。';
 }
 function setEntryBusy(busy) {
   $('entryFields').disabled = $('createTab').disabled = $('joinTab').disabled = busy;
@@ -340,6 +334,7 @@ function exitRoom(eraseKey = true) {
   boardSnapshot = null; boardKey = ''; plannedKey = '';
   publishBoard(); broadcast?.close(); broadcast = null;
   $('previewSize').value = '';
+  $('lineupExamples').open = false;
   audienceVersion++; captionVersion++; captions.disable(); localChat = []; moderationKey = '';
   unreadChat = false; lastChatCount = 0;
   releaseMic();
@@ -419,7 +414,6 @@ function connect(first) {
     } else if (msg.type === 'session') {
       showWaiting(false);
       connected = true; boardKey = ''; retry = 0; session = { code: msg.code, token: msg.token, name: first.name };
-      createCounts = {};
       $('createCapacity').value = '';
       save(storageKey(msg.code), JSON.stringify({ ...session, seatId: seat.id, secret: roomSecret }));
       history.replaceState(null, '', '/?v=' + msg.code);
@@ -565,7 +559,7 @@ function drawModeration() {
 }
 
 for (const key of ['すべて', '選択中', 'サブ役職', ...Object.keys(roleGroups)]) $('roleGroup').append(option(key, key));
-const availableRole = id => !state || state.catalogVersion >= 3 || baseRoles.includes(id);
+const availableRole = id => state.catalogVersion >= 3 || baseRoles.includes(id);
 function filterEditor() {
   const group = $('roleGroup').value, query = $('roleSearch').value.trim();
   let visible = 0;
@@ -591,7 +585,7 @@ function draftCounts() {
 function updateLineupEditor() {
   const dialog = $('lineupDialog');
   if (!dialog.open) return;
-  if (state ? state.phase !== 'lobby' || state.me !== state.host : mode !== 'create' || $('entryFields').disabled) {
+  if (state?.phase !== 'lobby' || state.me !== state.host) {
     pendingLineup = null; dialog.close(); return;
   }
   if (pendingLineup && state.preset === 'custom' && Object.keys(roles).every(id => (state.customCounts[id] ?? 0) === (pendingLineup[id] ?? 0))) {
@@ -601,13 +595,12 @@ function updateLineupEditor() {
   const counts = draftCounts(), total = seatsIn(counts);
   const extra = [...overlays].reduce((sum, id) => sum + (counts[id] || 0), 0);
   const issue = draftProblem(counts);
-  const capacity = state?.capacity || Number($('createCapacity').value);
+  const capacity = state.capacity;
   $('lineupTotal').textContent = '本役職 ' + (Number.isFinite(total) ? total : '—') + '人分' + (extra ? ' ＋ サブ役職 ' + extra + '件' : '') + (capacity ? ' ／ 定員 ' + capacity + '人' : '');
   const startIssue = planProblem(counts, capacity);
   $('lineupHint').textContent = issue || (total < 5 ? '好きな役職を1人分ずつ追加できます。途中でも保存できます。' :
     startIssue ? '途中保存できます。' + startIssue : 'この配役は' + total + '人で遊べます。');
-  $('saveLineup').textContent = state ? '配役を保存' : 'この配役で準備する';
-  $('saveLineup').disabled = !!issue || (!!state && !connected) || !!pendingLineup;
+  $('saveLineup').disabled = !!issue || !connected || !!pendingLineup;
   $('cancelLineup').disabled = !!pendingLineup;
   $('clearLineup').disabled = !!pendingLineup || Object.values(counts).every(n => n === 0);
   for (const input of roleInputs.values()) input.disabled = !!pendingLineup;
@@ -617,7 +610,8 @@ function fillLineup(counts) {
   $('roleSearch').value = ''; $('roleGroup').value = 'すべて';
 }
 function editLineup() {
-  fillLineup(state ? state.customCounts ?? {} : createCounts);
+  if (!connected || state?.phase !== 'lobby' || state.me !== state.host) return;
+  fillLineup(state.customCounts ?? {});
   $('lineupDialog').showModal(); updateLineupEditor();
 }
 $('clearLineup').onclick = () => {
@@ -630,16 +624,10 @@ $('lineupDialog').oncancel = e => { if (pendingLineup) e.preventDefault(); };
 $('lineupDialog').onclose = () => { pendingLineup = null; };
 $('lineupForm').onsubmit = e => {
   e.preventDefault();
+  if (!connected || pendingLineup || state?.phase !== 'lobby' || state.me !== state.host) return;
   const counts = draftCounts();
   if (draftProblem(counts)) return;
   const selected = Object.fromEntries(Object.entries(counts).filter(([, n]) => n));
-  if (!state && mode === 'create' && !$('entryFields').disabled) {
-    createCounts = selected;
-    drawCreatePlan();
-    $('lineupDialog').close();
-    return;
-  }
-  if (!connected || pendingLineup || state?.me !== state?.host || state?.phase !== 'lobby') return;
   if (state.preset === 'custom' && Object.entries(counts).every(([id, n]) => n === (state.customCounts[id] ?? 0))) {
     $('lineupDialog').close();
     return;
@@ -649,15 +637,10 @@ $('lineupForm').onsubmit = e => {
   send('preset', { preset: 'custom', counts: state.catalogVersion >= 3 ? selected : counts });
 };
 
-$('createLineup').onclick = editLineup;
 $('editCounts').onclick = editLineup;
 for (let n = 1; n <= MAX_PLAYERS; n++) {
   $('createCapacity').append(option(n + '人', n));
   $('lobbyCapacity').append(option(n + '人', n));
-}
-function drawCreatePlan() {
-  const items = Object.entries(createCounts).map(([id,n]) => roles[id][0] + ' ×' + n);
-  $('createLineupSummary').textContent = items.length ? '本役職 ' + seatsIn(createCounts) + '人分　' + items.join('、') : '全役職 0人';
 }
 $('lobbyCapacity').onchange = e => {
   const capacity = Number(e.target.value);
@@ -693,7 +676,6 @@ function drawLineup() {
   $('miniClaimsCard').hidden = lobby;
   if (!lobby) return;
   const host = state.me === state.host;
-  if ($('lineupExamples').parentElement !== $('lobbyRecommendations')) $('lobbyRecommendations').append($('lineupExamples'));
   $('lobbyCapacity').value = state.capacity ?? MAX_PLAYERS;
   $('lobbyCapacity').disabled = !connected || !host || state.capacity === undefined;
   for (const opt of $('lobbyCapacity').options) opt.disabled = Number(opt.value) < state.players.length;
@@ -1406,7 +1388,7 @@ $('entryForm').onsubmit = async e => {
   if (!name || [...name].length > 16) { notice('名前は1〜16文字で入力してください。'); return; }
   if (mode === 'join' && !invitation) { notice('鍵付きの招待リンク全体を入力してください。'); return; }
   const type = mode, voiceEnabled = $('createVoice').value === 'on';
-  const plan = type === 'create' ? { voiceEnabled, counts: createCounts } : {};
+  const plan = type === 'create' ? { voiceEnabled } : {};
   if (type === 'create' && $('createCapacity').value) plan.capacity = Number($('createCapacity').value);
   setEntryBusy(true);
   sfx.unlock();
