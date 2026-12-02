@@ -1,26 +1,55 @@
-import {allMoves,actions} from './role-actions.mjs';
-import {byId,change,enabled,fox,has,inheritRole,live,mediumLine,nameOf,note,pair,parentFox,pick,reading,remember,shuffled,team,tell,wolf,zombie} from './role-world.mjs';
+import {allMoves,actions,openingActions} from './role-actions.mjs';
+import {byId,change,cityMember,drunk,enabled,fox,has,inheritRole,live,mediumLine,nameOf,note,pair,parentFox,pick,reading,remember,shuffled,suppressed,tell,wolf,zombie} from './role-world.mjs';
 import {die,settle} from './role-outcomes.mjs';
 
+function reportFallen(r) {
+  const fallen=r.players.filter(p=>!p.alive && p.fx.deathPhase===r.phase && p.fx.deathDay===r.day && !p.left);
+  if(r.phase==='night' || fallen.length)note(r,fallen.length?fallen.map(p=>p.name).join('、')+' が夜に倒れました。':'昨夜の犠牲者はいませんでした。');
+  for(const p of live(r).filter(p=>enabled(r,p))){
+    if(p.role==='名探偵')for(const o of fallen)tell(p,o.name+' は'+nameOf(o.role)+'です。');
+    if(p.role==='新聞配達' && fallen.length)note(r,'新聞：'+fallen.map(o=>o.name+'（'+o.fx.cause+'）').join('、'));
+  }
+}
+
+function assignPartner(r,p,ability,ids) {
+  const [a,b]=ids.map(id=>byId(r,id));
+  switch(ability){
+    case 'couple':pair(a,b);p.fx.cupid=[a.id,b.id];break;
+    case 'seduce':pair(p,a);b.fx.fakeLover=p.id;break;
+    case 'tele':p.fx.telepathy=a.id;break;
+    case 'love':p.fx.love=a.id;break;
+    case 'owner':p.fx.owner=a.id;break;
+    case 'spirit':p.fx.spirit=a.id;break;
+  }
+  tell(p,'選んだ相手：'+ids.map(id=>byId(r,id).name).join('、')+'。');
+  return ability==='owner' && a.role==='サイコ';
+}
+export function completeSoberChoices(r) {
+  const countered=[];
+  for(const p of live(r).filter(p=>p.fx.awaitingPartner)){
+    const option=actions(r,p)[0];
+    if(!option)continue;
+    delete p.fx.awaitingPartner;
+    const chosen=r.moves.get(p.id)?.main;
+    const ids=chosen?.id===option.id && chosen.ids.every(id=>option.targets.includes(id))
+      ? chosen.ids : shuffled(option.targets).slice(0,option.min);
+    if(assignPartner(r,p,option.id,ids))countered.push(p);
+  }
+  for(const p of countered)if(die(r,p,'夜の反撃'))note(r,p.name+' が倒れました。');
+}
 export function opening(r){
   const initial=new Map(r.players.map(p=>[p.id,p.role]));
-  const thieves=[];
+  const thieves=[],countered=[];
   for(const p of r.players){
     const opt=actions(r,p)[0]; if(!opt)continue;
     const chosen=r.moves.get(p.id)?.main;
     const ids=chosen?.ids.every(id=>opt.targets.includes(id))?chosen.ids:shuffled(opt.targets).slice(0,opt.min);
-    const [a,b]=ids.map(id=>byId(r,id));
-    if(!a)continue;
-    switch(opt.id){
-      case 'couple':pair(a,b);p.fx.cupid=[a.id,b.id];break;
-      case 'seduce':pair(p,a);b.fx.fakeLover=p.id;break;
-      case 'tele':p.fx.telepathy=a.id;break;
-      case 'love':p.fx.love=a.id;break;
-      case 'owner':p.fx.owner=a.id;break;
-      case 'spirit':p.fx.spirit=a.id;break;
-      case 'steal':thieves.push([p,a]);break;
+    if(opt.id==='steal'){
+      const target=byId(r,ids[0]);
+      thieves.push([p,target]);
+      tell(p,'盗む相手：'+target.name+'。');
     }
-    tell(p,'最初の夜に選んだ人：'+ids.map(id=>byId(r,id).name).join('、')+'。');
+    else if(assignPartner(r,p,opt.id,ids))countered.push(p);
   }
   const robbed=new Set();
   for(const [p,o] of shuffled(thieves)){
@@ -31,7 +60,9 @@ export function opening(r){
     if(o.fx.partners.length||has(o,'狐憑き')||wolf(o)||fox(o)||zombie(o)||['ささやく双子','狂信者','ささやく狂人','背信者','背徳者','ささやく背教者','背徳の呪術師','ゾンビマニア','囁くゾンビ博士','赤鼻のトナカイ','ねずみ娘','キューピット','悪女','テレパシスト'].includes(stolen))die(r,o,'盗難');
     else {o.role='citizen';o.fx.stolenMask=stolen;}
   }
+  for(const p of countered)die(r,p,'夜の反撃');
   settle(r);
+  reportFallen(r);
 }
 // Departure happens at dawn, including the dawn on which another faction wins.
 export function depart(r){
@@ -48,7 +79,14 @@ export function depart(r){
 }
 export function morning(r) {
   for(const p of live(r)){
-    if(has(p,'酔っぱらい') && r.day>=3 && !p.fx.sober){p.fx.sober=true;tell(p,'酔いが覚めました。役職を確認してください。');}
+    if(drunk(p) && r.day>=3){
+      p.fx.sober=true;
+      tell(p,'酔いが覚めました。役職を確認してください。');
+      if(openingActions[p.role] && p.role!=='怪盗'){
+        p.fx.awaitingPartner=true;
+        tell(p,'今日の自由討論中に「進行」で相手を選んでください。未指定なら討論終了時に抽選します。');
+      }
+    }
     if(p.role==='ジキルとハイド' && r.day>1)p.fx.hyde=!p.fx.hyde;
     if(['饒舌な人狼','饒舌な狩人','饒舌な妖狐'].includes(p.role)&&enabled(r,p)){
       p.fx.word=pick(['月','時計','森','朝食','手紙','昨日','雲','窓','足音','約束','花','天気']);p.fx.spoken=false;
@@ -87,16 +125,17 @@ export function night(r){
   }
   const bombs=of('bomb');for(const m of bombs)used(m);
   const touching=m=>!['attack','pierce','greedy','spare','stockAttack','sleep','zAttack','foxAttack','shrine','mutate','deadRead','revive','medium'].includes(m.id);
-  const dangerous=new Set(atStart.filter(p=>p.role==='サイコ').map(p=>p.id));
-  for(const m of bombs)dangerous.add(target(m).id);
-  for(const p of atStart.filter(p=>p.role==='激愛女' && p.fx.love))dangerous.add(p.fx.love);
-  const triggered=new Set();
-  const touch=(p,o)=>{
-    if(o && dangerous.has(o.id)){
-      triggered.add(o.id);kill(p,'夜の反撃');
-      return o.role==='サイコ' && (p.fx.holy&&!r.elderLost&&r.curseDay!==r.day || p.fx.shrineThrough>r.day);
-    }
-    return true;
+  const loved=new Set(atStart.filter(p=>p.role==='激愛女').map(p=>p.fx.love));
+  const triggered=new Set(), stopped=new Set();
+  const survivesPsycho=p=>p.fx.holy&&!r.elderLost&&r.curseDay!==r.day || p.fx.shrineThrough>r.day ||
+    atStart.some(other=>other.role==='純愛者' && other.fx.love===p.id);
+  const touch=(p,o,move)=>{
+    const armed=bombs.filter(b=>b!==move && target(b)===o);
+    for(const bomb of armed)triggered.add(bomb);
+    const psycho=o.role==='サイコ' && move?.id!=='biteOwner';
+    if(!psycho && !loved.has(o.id) && !armed.length)return true;
+    kill(p,'夜の反撃');
+    return psycho && survivesPsycho(p) && !loved.has(o.id) && !armed.length;
   };
   const visits=moves.filter(m=>touching(m));
   const guards=of('guard').concat(of('double'));
@@ -118,7 +157,9 @@ export function night(r){
   for(const p of atStart.filter(p=>p.role==='番犬' && enabled(r,p)&&p.fx.owner)){
     protectedIds.add(p.fx.owner);remember(r,'番犬の護衛：'+p.name+' → '+byId(r,p.fx.owner).name);
   }
-  for(const m of visits)for(const id of m.ids)if(!(m.id==='bomb' && !of('bomb').some(other=>other.actor!==m.actor && other.ids.includes(id))))touch(actor(m),byId(r,id));
+  for(const m of visits)for(const id of m.ids){
+    if(!touch(actor(m),byId(r,id),m))stopped.add(m);
+  }
   const escape=of('escape'), spies=of('visit');
   for(const m of [...escape,...spies])if(wolf(target(m)))kill(actor(m),'訪問先の人狼');
   for(const m of moves) {
@@ -144,8 +185,8 @@ export function night(r){
       }
       case 'kill':case 'knight':case 'poison':case 'biteOwner':{
         if(m.id==='poison')p.fx.used.potions=(p.fx.used.potions||0)+1;else used(m);
-        if(m.id==='knight' && team(o)==='市民陣営')kill(p,'誓約');
-        else if(!dangerous.has(o.id) || o.role==='サイコ' && (p.fx.holy&&!r.elderLost&&r.curseDay!==r.day||p.fx.shrineThrough>r.day))kill(o,{kill:'暗殺',knight:'聖騎士',poison:'毒薬',biteOwner:'番犬'}[m.id]);
+        if(m.id==='knight' && cityMember(o))kill(p,'誓約');
+        else if(!stopped.has(m))kill(o,{kill:'暗殺',knight:'聖騎士',poison:'毒薬',biteOwner:'番犬'}[m.id]);
         break;
       }
       case 'revive':p.fx.used.potions=(p.fx.used.potions||0)+1;used(m);if(o.fx.awake)break;o.alive=true;delete o.fx.cause;delete o.fx.graveVote;note(r,o.name+' が蘇生しました。');remember(r,p.name+' が '+o.name+' を蘇生');break;
@@ -163,8 +204,10 @@ export function night(r){
     const options=shuffled([...new Set(pack.flatMap(m=>m.ids))]).slice(0,1+(r.banked||0));r.banked=0;
     for(const id of options){const m=pick(pack.filter(m=>m.ids.includes(id)));strikes.push([actor(m),byId(r,id),'人狼の襲撃',m.id==='pierce']);if(m.id==='pierce')used(m);}
   }
-  if(!pack.length && !skipped && wolves.some(p=>p.role==='能ある人狼') && r.sickNight!==r.day && wolves.some(p=>!moves.some(m=>m.actor===p.id && m.id==='spare'))){
-    const available=wolves.filter(p=>!blocked.has(p.id)&&!moves.some(m=>m.actor===p.id&&m.id==='spare'));
+  const allDrunk=wolves.length>0 && wolves.every(drunk);
+  const needsConsent=wolves.some(p=>p.role==='能ある人狼' && !drunk(p));
+  if(!pack.length && !skipped && (allDrunk || needsConsent) && r.sickNight!==r.day){
+    const available=wolves.filter(p=>(allDrunk || !drunk(p)) && !blocked.has(p.id)&&!moves.some(m=>m.actor===p.id&&m.id==='spare'));
     const hunter=pick(available), prey=pick(atStart.filter(p=>!wolf(p)));
     if(hunter&&prey)strikes.push([hunter,prey,'人狼の襲撃',false]);
   }
@@ -172,27 +215,31 @@ export function night(r){
     used(m);if(m.id==='greedy' && blocked.has(m.actor))continue;
     strikes.push([actor(m),target(m),m.id==='greedy'?'人狼の襲撃':m.id==='foxAttack'?'狐の襲撃':'ゾンビの襲撃',false]);
   }
-  const hit=new Set();
+  const packTargets=new Set(), attackVisits=[];
   if(!strikes.some(([, ,cause])=>cause==='人狼の襲撃'))remember(r,'人狼の襲撃なし');
   for(const [attacker,intended,cause,sacrifice] of strikes){
-    if(hit.has(intended.id))continue;hit.add(intended.id);
-    remember(r,cause+'：'+attacker.name+' → '+intended.name);
     const packHit=cause==='人狼の襲撃',pierce=sacrifice || (attacker.role==='窮地の人狼' && wolves.length===1);
-    if(packHit)for(const w of wolves.filter(w=>w.role==='賢狼'))tell(w,'襲撃先 '+intended.name+' は'+nameOf(intended.role)+'です。');
-    if(intended.role==='チキン' && enabled(r,intended)){
-      triggered.add(intended.id);kill(intended,cause,true);continue;
+    if(packHit && packTargets.has(intended.id))continue;
+    if(packHit)packTargets.add(intended.id);
+    attackVisits.push({actor:attacker.id,id:packHit?'attack':cause==='狐の襲撃'?'foxAttack':'zAttack',ids:[intended.id]});
+    remember(r,cause+'：'+attacker.name+' → '+intended.name);
+    if(packHit)for(const w of wolves.filter(w=>w.role==='賢狼' && !drunk(w)))tell(w,'襲撃先 '+intended.name+' は'+nameOf(intended.role)+'です。');
+    if(intended.role==='チキン' && !suppressed(r,intended)){
+      for(const bomb of bombs)if(target(bomb)===intended)triggered.add(bomb);
+      kill(intended,cause,true);continue;
     }
     if(!touch(attacker,intended))continue;
     const o=intended;
-    const substitute=atStart.find(p=>p.role==='純愛者' && p.fx.love===o.id) || atStart.find(p=>
-      (p.role==='奴隷' && p.fx.noble===o.id && enabled(r,o))||(p.role==='赤鼻のトナカイ'&&o.role==='サンタ')||(p.role==='囁くゾンビ博士'&&zombie(o)));
+    const substitute=atStart.find(p=>(p.role==='奴隷' && p.fx.noble===o.id && !suppressed(r,o))||
+      (p.role==='赤鼻のトナカイ'&&o.role==='サンタ')||(p.role==='囁くゾンビ博士'&&zombie(o))) ||
+      atStart.find(p=>p.role==='純愛者' && p.fx.love===o.id);
     if(substitute){kill(substitute,'身代わり',true);continue;}
     const trap=traps.get(o.id),escaping=escape.some(m=>m.actor===o.id);
     const guarded=protectedIds.has(o.id)||(trap && trap.fx.failedTrap!==r.day);
     const resistant=packHit && parentFox(o) && o.fx.mutated!==r.day;
     const holyShield=(o.fx.holy&&!r.elderLost&&r.curseDay!==r.day)||o.fx.shrineThrough>r.day;
-    const delayed=o.role==='鉄の女'&&enabled(r,o);
-    const elder=o.role==='長老' && enabled(r,o) && !o.fx.used.endure;
+    const delayed=o.role==='鉄の女' && !suppressed(r,o);
+    const elder=o.role==='長老' && !suppressed(r,o) && !o.fx.used.endure;
     if(guarded||escaping||resistant||elder||pierce&&(holyShield||delayed)){
       if(pierce){if(sacrifice)kill(attacker,'命がけ');}
       else {
@@ -202,25 +249,23 @@ export function night(r){
         continue;
       }
     }
-    if(packHit&&o.role==='呪われし者' && enabled(r,o)){change(o,'wolf');continue;}
-    if(o.role==='鉄の女' && enabled(r,o) && !pierce){o.fx.ironDue??=r.day+1;continue;}
+    if(packHit&&o.role==='呪われし者' && !suppressed(r,o)){change(o,'wolf');continue;}
+    if(delayed && !pierce){o.fx.ironDue??=r.day+1;continue;}
     if(packHit&&o.role==='赤ずきん'&&enabled(r,o)&&!o.fx.used.hood){o.fx.used.hood=true;o.fx.hoodSleeping=true;kill(o,'仮死',true);continue;}
     kill(o,cause,pierce);
   }
-  for(const m of bombs)if(!triggered.has(target(m).id))kill(actor(m),'爆弾');
+  for(const m of bombs)if(!triggered.has(m))kill(actor(m),'爆弾');
   for(const p of atStart)if(p.fx.ironDue===r.day)kill(p,'遅延した襲撃');
   for(const [p,cause,forced] of deaths)die(r,p,cause,forced);
   for(const m of escape)if(!target(m).alive && ['人狼の襲撃','狐の襲撃','ゾンビの襲撃'].includes(target(m).fx.cause))die(r,actor(m),'巻き添え');
   for(const m of spies)if(!target(m).alive && target(m).fx.cause==='人狼の襲撃')tell(actor(m),'人狼を目撃：'+pick(wolves).name+'。');
   settle(r);
-  const fallen=r.players.filter(p=>!p.alive && p.fx.deathPhase==='night' && p.fx.deathDay===r.day && !p.left);
-  note(r,fallen.length?fallen.map(p=>p.name).join('、')+' が夜に倒れました。':'昨夜の犠牲者はいませんでした。');
-  for(const p of live(r).filter(p=>enabled(r,p))){
-    if(p.role==='名探偵')for(const o of fallen)tell(p,o.name+' は'+nameOf(o.role)+'です。');
-    if(p.role==='新聞配達' && fallen.length)note(r,'新聞：'+fallen.map(o=>o.name+'（'+o.fx.cause+'）').join('、'));
-    if(p.role==='詩人'){
-      const song=pick(moves.filter(m=>m.ids.length));if(song)note(r,nameOf(actor(song).role==='偽占い師'?'seer':actor(song).role)+' が '+song.ids.map(id=>byId(r,id).name).join('、')+' を訪れました。');
-    }
+  reportFallen(r);
+  for(const p of live(r).filter(p=>p.role==='詩人' && enabled(r,p))){
+    const performed=moves.filter(m=>m.ids.length && !['attack','pierce','greedy','foxAttack','zAttack'].includes(m.id));
+    const song=pick(performed.concat(attackVisits).filter(m=>
+      !['kill','poison','knight','foxAttack','zAttack'].includes(m.id) || !target(m).alive));
+    if(song)note(r,nameOf(actor(song).role==='偽占い師'?'seer':actor(song).role)+' が '+song.ids.map(id=>byId(r,id).name).join('、')+' を訪れました。');
   }
   for(const p of r.players.filter(p=>!p.alive && !p.left && (p.fx.hoodWake||p.fx.reviveDay===r.day+1))){
     p.alive=true;delete p.fx.hoodSleeping;delete p.fx.hoodWake;delete p.fx.reviveDay;delete p.fx.cause;note(r,p.name+' が戻ってきました。');

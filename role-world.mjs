@@ -29,6 +29,7 @@ export function team(p) {
   if (p.role==='ジキルとハイド') return p.fx.hyde?'人狼陣営':'市民陣営';
   return faction(p.role);
 }
+export const cityMember = p => faction(p.role)==='市民陣営' && team(p)==='市民陣営';
 export const drunk = p => has(p,'酔っぱらい') && !p.fx.sober;
 export const suppressed = (r,p) => faction(p.role)==='市民陣営' && (r.elderLost || (r.curseDay===r.day && r.phase==='night'));
 export const enabled = (r,p) => !drunk(p) && !suppressed(r,p);
@@ -47,7 +48,13 @@ export function knownSubRoles(p) {
   if (p.fx.sober && has(p,'酔っぱらい')) shown.push('酔っぱらい');
   return shown;
 }
-export function change(p,role){p.role=role;delete p.fx.stolenMask;tell(p,'今の役職：'+nameOf(selfRole(p))+'。');}
+export function change(p,role){
+  p.role=role;
+  delete p.fx.stolenMask;
+  delete p.fx.awaitingPartner;
+  delete p.fx.word;
+  if(!drunk(p))tell(p,'今の役職：'+nameOf(selfRole(p))+'。');
+}
 export function inheritRole(r,receiver,source,steal=false){
   const role=source.role;
   change(receiver,role);
@@ -125,10 +132,15 @@ export function known(r,p,o) {
   if(fox(p) && o.role==='背信者')return o.role;
   if(zombie(o) && (zombie(p)||['ゾンビマニア','囁くゾンビ博士'].includes(p.role)))return 'ゾンビ';
   if(o.role==='サンタ' && p.role==='赤鼻のトナカイ')return o.role;
-  if((o.role==='プリンセス'||(p.role==='偽女王'&&o.fx.coronated)) && ['女王','偽女王'].includes(p.role))return o.role;
-  if(['女王','女王騙り'].includes(o.role) && team(p)==='市民陣営' && p.role!=='偽女王')return '女王';
+  if((o.role==='プリンセス'||(p.role==='偽女王'&&o.fx.coronated)) && ['女王','偽女王'].includes(p.role) && !r.elderLost)return 'プリンセス';
+  if((o.role==='女王' && !r.elderLost || o.role==='女王騙り') && team(p)==='市民陣営' && p.role!=='偽女王')return '女王';
   if(o.role==='女王騙り' && team(p)==='人狼陣営')return o.role;
-  if(p.role==='ねずみ娘' && (['妖狐陣営','恋人陣営','ゾンビ陣営','悪魔陣営'].includes(team(o))||has(o,'悪魔')||o.fx.fakeLover))return o.fx.fakeLover?'恋人':o.role;
+  if(p.role==='ねずみ娘'){
+    if(o.fx.fakeLover || o.fx.partners.length)return '恋人';
+    if(has(o,'悪魔')||o.fx.minion)return '悪魔';
+    if(has(o,'狐憑き'))return '狐憑き';
+    if(['妖狐陣営','恋人陣営','ゾンビ陣営'].includes(team(o)))return o.role;
+  }
   return null;
 }
 export function companions(r,p) {
@@ -185,12 +197,13 @@ export function mediumLine(p){
   return p.name+' は'+result+'。'+(p.fx.minion?'悪魔の眷属でした。':'');
 }
 export function firstReadings(r) {
-  for(const p of r.players.filter(p=>['seer','偽占い師','賢者','黒い占い師','妖術師'].includes(p.role) && enabled(r,p))){
+  for(const p of live(r).filter(p=>['seer','偽占い師','賢者','黒い占い師','妖術師','子狐'].includes(p.role) && enabled(r,p))){
     const exact=['賢者','妖術師'].includes(p.role);
-    const o=pick(live(r).filter(o=>o!==p && !parentFox(o) && !has(o,'狐憑き') && reading(o,false,-1)==='人狼ではありません' && (!exact||!wolf(o))));
-    if(o && p.alive){
-      const result='初日占い：'+o.name+' は'+(exact?nameOf(readRole(o))+'です':'人狼ではありません')+'。';
-      tell(p,result);remember(r,p.name+'の'+result);
-    }
+    const eligible=live(r).filter(o=>o!==p && o.role!=='サイコ' && !parentFox(o) && !has(o,'狐憑き'));
+    const o=pick(eligible.filter(o=>p.role==='妖術師' || reading(o,false,-1)==='人狼ではありません' && (!exact||!wolf(o))));
+    let result='初日占い：対象となる人がいませんでした。';
+    if(o)result=p.role==='子狐' && !pick([false,true])?'初日占い：占いは失敗しました。':
+      '初日占い：'+o.name+' は'+(exact?nameOf(readRole(o))+'です':'人狼ではありません')+'。';
+    tell(p,result);remember(r,p.name+'の'+result);
   }
 }

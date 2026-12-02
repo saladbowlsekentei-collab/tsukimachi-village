@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {act, addPlayer, advance, canHear, leave, newRoom, view} from '../game.mjs';
-import {roles, roleGroups, overlays, dependencies, seatsIn, customProblem} from '../public/rules.js';
-import {roleGuide} from '../public/role-guide.js';
+import {roles, roleGroups, overlays, dependencies, seatsIn, customProblem, faction, wolfKinds} from '../public/rules.js';
+import {needsRoleChoice, roleGuide} from '../public/role-guide.js';
 import {publicBoard} from '../public/board.js';
 import {die, settle, winners, winningSide} from '../role-outcomes.mjs';
 import {actions, votePower} from '../role-actions.mjs';
@@ -11,7 +11,7 @@ import {mediumLine, reading} from '../role-world.mjs';
 function board(ids,phase='night'){
   const r=newRoom('TEST23');
   for(const id of ids){const p=addPlayer(r,'席'+(r.players.length+1));p.role=id;}
-  Object.assign(r,{phase,day:1,turn:1,deadline:1000});
+  Object.assign(r,{phase,day:phase==='opening'?0:1,turn:1,deadline:1000});
   return r;
 }
 const seat=(r,n)=>r.players[n-1];
@@ -38,25 +38,47 @@ test('all 124 catalog entries belong to one faction; primary roles use seats and
   assert(customProblem({citizen:4,wolf:1,'プリンセス':1}));
 });
 for(const id of Object.keys(roles)){
-  test('配役から昼・投票・夜を進行できる：'+roles[id][0],()=>{
+  test('配役・ターン進行・決着・全席の結果公開：'+roles[id][0],()=>{
     const counts=countsFor(id), r=newRoom('TEST23');
     assert.equal(customProblem(counts),'');
     for(let i=0;i<seatsIn(counts);i++)addPlayer(r,'席'+(i+1));
     go(r,1,'preset',{preset:'custom',counts});go(r,1,'start');
     if(overlays.has(id)) assert.equal(r.players.filter(p=>p.fx.subs.includes(id)).length,counts[id]);
-    else if(['光の使徒','闇の化身','銀色の影'].includes(id))assert(r.players.some(p=>p.notes.some(s=>s.includes('変化'))));
-    else assert.equal(r.players.filter(p=>p.role===id).length,counts[id]);
-    for(let i=0;i<10&&r.phase!=='ended';i++){
-      for(const p of r.players){
-        const options=info(r,p.id).powers;
-        if(!options.length)continue;
-        const a=options[0];
-        power(r,p.id,a.id,...a.targets.slice(0,a.min));
-        if(r.phase==='ended')break;
-      }
-      if(r.phase!=='ended')tick(r);
+    else if(['光の使徒','闇の化身','銀色の影'].includes(id)){
+      const dealt=r.players.find(p=>p.fx.origin===id);
+      assert(dealt);assert(!counts[dealt.role]);assert(!overlays.has(dealt.role));
+      if(id==='銀色の影')assert(!['市民陣営','人狼陣営'].includes(faction(dealt.role)));
+      else assert.equal(faction(dealt.role),faction(id));
+      assert(dealt.notes.some(s=>s.includes('変化')));
     }
-    for(const p of r.players) assert.doesNotThrow(()=>JSON.stringify(info(r,p.id)));
+    else assert.equal(r.players.filter(p=>p.role===id).length,counts[id]);
+    for(let i=0;i<80&&r.phase!=='ended';i++){
+      const turn=r.turn;
+      const living=r.players.filter(p=>p.alive);
+      const suspect=living.find(p=>wolfKinds.has(p.role) && p.role!=='人狼王') ?? living.find(p=>wolfKinds.has(p.role));
+      for(const p of r.players){
+        const state=info(r,p.id);
+        assert(!('recap' in state));assert(state.players.every(o=>!('won' in o)));
+        if(r.phase==='day' && p.alive)go(r,p.id,'say',{text:p.fx.word || '相談しましょう'});
+        else if(r.phase==='vote' && r.day>=2 && state.targets.length){
+          vote(r,p.id,state.targets.includes(suspect?.id)?suspect.id:state.targets[0]);
+        }else if(state.powers.length){
+          const a=state.powers[0];
+          power(r,p.id,a.id,...a.targets.slice(0,a.min));
+        }
+        if(r.turn!==turn)break;
+      }
+      if(r.turn===turn)tick(r);
+      assert(r.turn>turn);
+    }
+    assert.equal(r.phase,'ended',roles[id][0]);
+    assert(r.winner);assert.equal(r.deadline,0);
+    for(const p of r.players){
+      const result=info(r,p.id);
+      assert.deepEqual(result.players.map(o=>o.role),r.players.map(o=>o.role));
+      assert.deepEqual(result.players.filter(o=>o.won).map(o=>o.id).sort(),[...r.victors].sort());
+      assert.deepEqual(result.powers,[]);assert.deepEqual(result.targets,[]);
+    }
   });
 }
 
@@ -245,4 +267,343 @@ test('night suppression, detective reports and baked bread are tied to the livin
   assert(!info(r,4).notes.length);tick(r);tick(r);assert(info(r,3).powers.some(a=>a.id==='scan'));
   const b=board(['wolf','名探偵','新聞配達','citizen','citizen']);power(b,1,'attack',4);tick(b);
   assert.match(info(b,2).notes.at(-1),/席4 は市民/);assert(b.log.some(s=>s.includes('人狼の襲撃')));
+});
+
+test('悪徳政治家の交換は通常の開票で一度だけ。決選候補以外を処刑しない', () => {
+  const r = board(['悪徳政治家','citizen','citizen','citizen','wolf','citizen','citizen'],'vote');
+  power(r,1,'swap',2,3);
+  vote(r,5,2); vote(r,6,4); tick(r);
+  assert.deepEqual([...r.runoff].sort(),[3,4]);
+  assert.deepEqual(info(r,1).targets,[]);
+  vote(r,5,3); tick(r);
+  assert.equal(r.executed,3);
+  assert(alive(r,2));
+});
+
+test('心眼は交換前に本人だけが有効な一票を入れた相手を読む', () => {
+  const r = board(['心眼の人狼','悪徳政治家','guard','citizen','citizen','citizen'],'vote');
+  power(r,2,'swap',3,4); vote(r,1,3); vote(r,3,4); vote(r,5,4); tick(r);
+  assert.match(info(r,1).notes.at(-1),/心眼：席3 は狩人/);
+  const plague = board(['心眼の人狼','guard','citizen','citizen','citizen'],'vote');
+  seat(plague,1).fx.subs.push('疫病神');
+  vote(plague,1,2); vote(plague,3,2); tick(plague);
+  assert.deepEqual(info(plague,1).notes,[]);
+});
+
+test('貴族・サンタ・ゾンビの専属の身代わりは純愛者より先に働く', () => {
+  for (const [role,protector] of [['貴族','奴隷'],['サンタ','赤鼻のトナカイ'],['ゾンビ','囁くゾンビ博士']]) {
+    const r = board(['wolf',role,protector,'純愛者','citizen','citizen'],'opening');
+    if (role === '貴族') seat(r,3).fx.noble = 2;
+    power(r,4,'love',2); tick(r); tick(r); tick(r);
+    power(r,1,'attack',2); tick(r);
+    assert(!alive(r,3),protector);
+    assert(alive(r,2) && alive(r,4),role);
+  }
+});
+
+test('純愛者がサイコの反撃を引き受けると暗殺が成立する', () => {
+  const r = board(['wolf','純愛者','暗殺者','サイコ','citizen','citizen'],'opening');
+  power(r,2,'love',3); tick(r); tick(r); tick(r);
+  power(r,3,'kill',4); tick(r);
+  assert(alive(r,3)); assert(!alive(r,2)); assert(!alive(r,4));
+});
+
+test('同じ妖狐への狼の襲撃を防いでもゾンビの追加襲撃は解決する', () => {
+  const r = board(['wolf','襲撃のゾンビ','fox','citizen','citizen','citizen']);
+  power(r,1,'attack',3); power(r,2,'zAttack',3); tick(r);
+  assert.equal(seat(r,3).fx.cause,'ゾンビの襲撃');
+});
+
+test('番犬は最初の夜にサイコを選ぶと倒れ、朝に犠牲者と名探偵の結果が届く', () => {
+  const r = board(['番犬','サイコ','名探偵','wolf','citizen','citizen'],'opening');
+  power(r,1,'owner',2); tick(r);
+  assert.equal(r.phase,'day'); assert(!alive(r,1)); assert(alive(r,2));
+  assert(r.log.some(s => s.includes('席1') && s.includes('倒れ')));
+  assert.match(info(r,3).notes.at(-1),/席1 は番犬/);
+  assert.deepEqual(info(r,5).notes,[]);
+});
+
+test('票で処刑された人の後追い・継承を解決してから狼信者の誘惑を判定する', () => {
+  const r = board(['wolf','誘惑の狼信者','生霊','サイコ','citizen','citizen'],'opening');
+  power(r,3,'spirit',4); tick(r); tick(r);
+  power(r,2,'convert',3); vote(r,1,4); tick(r);
+  assert(!alive(r,2)); assert.equal(seat(r,3).role,'サイコ');
+  const lovers = board(['wolf','誘惑の狼信者','seer','citizen','citizen','citizen'],'vote');
+  seat(lovers,3).fx.partners=[4]; seat(lovers,4).fx.partners=[3];
+  power(lovers,2,'convert',3); tick(lovers);
+  assert(alive(lovers,2)); assert.equal(seat(lovers,3).role,'traitor');
+  assert.deepEqual(info(lovers,3).knownSubRoles,['恋人']);
+});
+
+test('双子・狂信者・女王騙り・背信者は各席で許された相手だけを見分ける', () => {
+  const r = board(['双子','双子','wolf','狂信者','女王','偽女王','女王騙り','fox','子狐','背信者','背徳者','citizen']);
+  seat(r,1).fx.twin=2; seat(r,2).fx.twin=1;
+  const seen = (viewer,target) => info(r,viewer).players[target-1].role;
+  assert.equal(seen(1,2),'双子'); assert.equal(seen(12,2),null);
+  assert.equal(seen(4,3),'wolf'); assert.equal(seen(3,4),null); assert.deepEqual(info(r,4).channels,[]);
+  assert.equal(seen(12,5),'女王'); assert.equal(seen(12,7),'女王'); assert.equal(seen(12,6),null);
+  assert.equal(seen(3,7),'女王騙り'); assert.equal(seen(6,5),null);
+  assert.equal(seen(11,8),'fox'); assert.equal(seen(11,9),'子狐'); assert.equal(seen(10,9),'子狐');
+  assert.equal(seen(8,9),null); assert.equal(seen(8,10),'背信者'); assert.equal(seen(9,10),'背信者');
+  assert.equal(seen(8,11),null); assert.equal(seen(9,8),'fox');
+  leave(r,seat(r,8),900); assert(alive(r,10) && alive(r,11));
+  leave(r,seat(r,9),901); assert(!alive(r,10) && !alive(r,11));
+});
+
+test('襲撃死・処刑・無事な護衛で道連れの条件が変わる', () => {
+  for (const role of ['猫又','人狼キラー']) {
+    const r = board(['wolf',role,'citizen','citizen','citizen']);
+    power(r,1,'attack',2); tick(r);
+    assert.deepEqual(r.players.filter(p=>!p.alive).map(p=>p.id),[1,2],role);
+    assert.equal(r.winner,'市民陣営');
+  }
+  const r = board(['wolf','黒猫','citizen','citizen','citizen'],'vote');
+  vote(r,1,2); tick(r);
+  assert(alive(r,1)); assert(!alive(r,2));
+  assert.equal(r.players.filter(p=>p.fx.cause==='道連れ').length,1);
+  const guard = board(['wolf','迷惑な狩人','citizen','citizen','citizen']);
+  power(guard,1,'attack',2); power(guard,2,'guard',3); tick(guard);
+  assert.equal(seat(guard,3).fx.cause,'道連れ');
+  const son = board(['wolf','貴族の息子','citizen','citizen','citizen'],'vote');
+  vote(son,1,2); tick(son);
+  assert(alive(son,2)); assert.notEqual(son.executed,2);
+  assert.equal(son.players.filter(p=>p.fx.cause==='処刑').length,1);
+});
+
+test('逃亡先での巻き添え、家政婦の目撃、賢狼の報告はそれぞれ本人に届く', () => {
+  const r = board(['賢狼','逃亡者','家政婦','seer','citizen','citizen','citizen']);
+  power(r,1,'attack',4); power(r,2,'escape',4); power(r,3,'visit',4); tick(r);
+  assert.equal(seat(r,2).fx.cause,'巻き添え'); assert(alive(r,3));
+  assert.match(info(r,1).notes.at(-1),/席4 は占い師/);
+  assert.match(info(r,3).notes.at(-1),/人狼を目撃：席1/);
+  assert.deepEqual(info(r,5).notes,[]);
+  const safe = board(['wolf','逃亡者','citizen','citizen','citizen']);
+  power(safe,1,'attack',2); power(safe,2,'escape',3); tick(safe); assert(alive(safe,2));
+  tick(safe); tick(safe); power(safe,2,'escape',1); tick(safe); assert(!alive(safe,2));
+});
+
+test('病人は翌晩だけ狼の行動を止め、長老は一度耐えて死亡後に市民の能力を止める', () => {
+  const r = board(['wolf','病人','長老','seer','citizen','citizen','citizen','citizen']);
+  power(r,1,'attack',2); tick(r); tick(r); tick(r);
+  assert.deepEqual(info(r,1).powers,[]);
+  power(r,4,'scan',1); tick(r); tick(r); tick(r);
+  power(r,1,'attack',3); tick(r); assert(alive(r,3)); tick(r); tick(r);
+  power(r,1,'attack',3); tick(r); assert(!alive(r,3)); tick(r); tick(r);
+  assert.deepEqual(info(r,4).powers,[]); assert(info(r,1).powers.some(a=>a.id==='attack'));
+});
+
+test('神父・風来坊・詩人は、護衛に来た人物と訪問先を各自の能力どおりに報告する', () => {
+  const r = board(['wolf','guard','神父','風来坊','詩人','citizen','citizen']);
+  power(r,2,'guard',3); power(r,4,'track',2); tick(r);
+  assert.match(info(r,3).notes.at(-1),/席2 は狩人/);
+  assert.match(info(r,4).notes.at(-1),/席2 は今夜能力を使いました/);
+  assert(r.log.some(line=>/狩人 が 席3|風来坊 が 席2/.test(line)));
+  tick(r); tick(r); power(r,4,'track',2); tick(r);
+  assert.match(info(r,4).notes.at(-1),/席2 は今夜行動しませんでした/);
+});
+
+test('イタコ・魔法少女・二丁拳銃・聖騎士は選んだ能力と残り回数どおりに働く', () => {
+  const r = board(['wolf','イタコ','魔法少女','二丁拳銃','聖騎士','traitor','citizen','citizen','citizen'],'vote');
+  vote(r,1,6); tick(r);
+  power(r,2,'deadRead',6); power(r,3,'medium'); power(r,4,'double',7,8);
+  power(r,1,'attack',8); power(r,5,'knight',9); tick(r);
+  assert.match(info(r,2).notes.at(-1),/席6 は狂人/);
+  assert.match(info(r,3).notes.at(-1),/席6 は人狼ではありませんでした/);
+  assert(alive(r,7) && alive(r,8) && alive(r,9)); assert(!alive(r,5));
+  tick(r); tick(r);
+  const powers = n=>info(r,n).powers.map(a=>a.id);
+  assert.deepEqual(powers(2),[]); assert.deepEqual(powers(3),['scan','guard']); assert.deepEqual(powers(4),['guard']);
+  power(r,3,'guard',7); power(r,1,'attack',7); tick(r); assert(alive(r,7));
+  tick(r); tick(r); assert.deepEqual(powers(3),['scan']);
+  power(r,3,'scan',1); tick(r); assert.match(info(r,3).notes.at(-1),/席1 は人狼です/);
+});
+
+test('狼少女の偽装はその夜だけ、黒い占い師・背徳の呪術師の組み合わせは呪殺を起こす', () => {
+  const r = board(['wolf','狼少女','黒い占い師','背徳の呪術師','fox','seer','citizen','citizen'],'vote');
+  power(r,2,'disguise',1); tick(r); power(r,3,'scan',1); power(r,6,'scan',7); power(r,4,'hex',7); tick(r);
+  assert.match(info(r,3).notes.at(-1),/席1 は人狼ではありません/);
+  assert.equal(seat(r,7).fx.cause,'呪殺');
+  tick(r); tick(r); power(r,3,'scan',5); power(r,6,'scan',1); tick(r);
+  assert.equal(seat(r,5).fx.cause,'呪殺'); assert.equal(seat(r,4).fx.cause,'後追い');
+  assert.match(info(r,6).notes.at(-1),/席1 は人狼です/);
+});
+
+test('子狐は占われても生存し、狼の襲撃では死亡する。九尾の狐の襲撃では猫又が反撃しない', () => {
+  const r = board(['wolf','九尾の狐','子狐','猫又','seer','citizen','citizen','citizen']);
+  power(r,2,'foxAttack',4); power(r,3,'scan',1); power(r,5,'scan',3); tick(r);
+  assert(!alive(r,4)); assert(alive(r,1) && alive(r,2) && alive(r,3));
+  assert.match(info(r,3).notes.at(-1),/席1 は人狼です|占いは失敗/);
+  tick(r); tick(r); assert.deepEqual(info(r,2).powers,[]);
+  power(r,1,'attack',3); tick(r); assert.equal(seat(r,3).fx.cause,'人狼の襲撃');
+});
+
+test('幸福の梟の祝福、ギャンブル狂の貯票、チキンへの敵票は実際の開票に効く', () => {
+  const r = board(['wolf','幸福の梟','ギャンブル狂','チキン','citizen','citizen','citizen','citizen']);
+  power(r,2,'bless',5); tick(r); tick(r);
+  vote(r,5,6); vote(r,1,4); power(r,3,'bankVote'); tick(r);
+  assert.equal(r.executed,6); assert.equal(seat(r,4).fx.cause,'投票の衝撃');
+  assert(!info(r,2).powers[0].targets.includes(5)); tick(r); tick(r);
+  vote(r,3,7); vote(r,1,2); tick(r); assert.equal(r.executed,7);
+  const reversal = board(['wolf','チキン','fox','citizen'],'vote');
+  vote(reversal,2,4); tick(reversal); assert.equal(reversal.winner,'市民陣営'); assert(reversal.victors.includes(2));
+});
+
+test('能ある人狼の合意、人狼王の生存条件、饒舌な人狼のお題を日をまたいで判定する', () => {
+  const r = board(['能ある人狼','人狼王','饒舌な人狼',...Array(8).fill('citizen')]);
+  for (const id of [1,2,3]) power(r,id,'spare');
+  tick(r); assert(r.players.every(p=>p.alive));
+  go(r,3,'say',{text:'今日のお題は'+seat(r,3).fx.word}); tick(r); vote(r,4,2); tick(r);
+  assert(alive(r,2) && alive(r,3));
+  power(r,1,'spare'); power(r,2,'attack',4); power(r,3,'spare'); tick(r); assert(!alive(r,4));
+  tick(r); vote(r,5,1); tick(r);
+  assert(!alive(r,1)); assert.equal(seat(r,3).fx.cause,'突然死');
+  tick(r); tick(r); vote(r,5,2); tick(r); assert.equal(r.winner,'市民陣営');
+});
+
+test('キューピット・ねずみ娘・復讐者と追加勝利は決着した席ごとに判定する', () => {
+  const r = board(['wolf','キューピット','citizen','citizen','ねずみ娘','復讐者','てるてる坊主','ぶた男','天邪鬼','citizen'],'opening');
+  power(r,2,'couple',3,4); tick(r);
+  assert.deepEqual(info(r,3).knownSubRoles,['恋人']);
+  assert(info(r,5).players[2].role); assert.equal(info(r,10).players[2].role,null);
+  tick(r); vote(r,10,7); tick(r); power(r,1,'attack',8); power(r,6,'enemy',1); tick(r);
+  tick(r); vote(r,10,1); tick(r);
+  assert.equal(r.winner,'恋人陣営'); assert.deepEqual(r.victors,[2,3,4,5,6,7,8,9]);
+});
+
+test('激愛女の反撃とジキルとハイドの人格交代が勝敗に反映される', () => {
+  const r = board(['wolf','激愛女','citizen','ジキルとハイド','guard','citizen','citizen'],'opening');
+  seat(r,4).fx.hyde=true;
+  power(r,2,'love',3); tick(r); assert.match(info(r,4).companions.join(''),/ハイド/);
+  tick(r); tick(r); power(r,5,'guard',3); tick(r);
+  assert(!alive(r,5)); assert(alive(r,3)); assert.match(info(r,4).companions.join(''),/ジキル/);
+  tick(r); vote(r,3,1); tick(r); assert.equal(r.winner,'市民陣営');
+  assert(r.victors.includes(2) && r.victors.includes(4));
+});
+
+test('酔いが覚めた自由討論で相手を選べる。投票に移ると選択が確定する', () => {
+  for (const [role,ability,property] of [
+    ['番犬','owner','owner'], ['生霊','spirit','spirit'], ['キューピット','couple','cupid'],
+    ['悪女','seduce','partners'], ['純愛者','love','love'], ['激愛女','love','love'], ['テレパシスト','tele','telepathy'],
+  ]) {
+    const r=board(['wolf',role,'citizen','citizen','citizen','citizen']);
+    seat(r,2).fx.subs.push('酔っぱらい');
+    assert.equal(info(r,2).role,'citizen'); assert.deepEqual(info(r,2).powers,[]);
+    tick(r); assert.equal(r.day,2); assert.deepEqual(info(r,2).powers,[]);
+    tick(r); tick(r); tick(r); assert.equal(r.day,3); assert.equal(info(r,2).role,role);
+    assert.equal(info(r,2).powers[0].id,ability);
+    const ids=['seduce','couple'].includes(ability)?[3,4]:[3];
+    power(r,2,ability,...ids); tick(r);
+    const stored=seat(r,2).fx[property];
+    assert.equal(Array.isArray(stored)?stored[0]:stored,3);
+    assert(!seat(r,2).fx.awaitingPartner); assert.equal(r.phase,'vote');
+  }
+  const absent=board(['番犬','wolf','citizen','citizen','citizen']);
+  seat(absent,1).fx.subs.push('酔っぱらい'); absent.day=2;
+  tick(absent); go(absent,1,'vote'); assert([2,3,4,5].includes(seat(absent,1).fx.owner));
+});
+
+test('酔った人狼だけの夜は自動襲撃し、酔った市長・猫又・病人の受動能力は働く', () => {
+  const r=board(['賢狼','citizen','citizen','citizen','citizen']);
+  seat(r,1).fx.subs.push('酔っぱらい');
+  assert.deepEqual(info(r,1).powers,[]); tick(r);
+  assert.equal(r.players.filter(p=>!p.alive).length,1); assert.deepEqual(info(r,1).notes,[]);
+  for(const role of ['猫又','病人','呪われし者']){
+    const s=board(['wolf',role,'市長','citizen','citizen','citizen']);
+    for(const n of [2,3])seat(s,n).fx.subs.push('酔っぱらい');
+    assert.equal(votePower(s,seat(s,3)),2); power(s,1,'attack',2); tick(s);
+    if(role==='猫又')assert.equal(s.winner,'市民陣営');
+    if(role==='病人'){tick(s);tick(s);assert.deepEqual(info(s,1).powers,[]);}
+    if(role==='呪われし者'){assert.equal(seat(s,2).role,'wolf');assert.equal(info(s,2).role,'citizen');assert.deepEqual(info(s,2).notes,[]);}
+  }
+});
+
+test('変異の取り消し・追加襲撃の取り消しはその枠だけを戻し、確定した夜には持ち越さない', () => {
+  const r=board(['強欲な人狼','変異狐','citizen','citizen','citizen','citizen']);
+  power(r,2,'mutate'); go(r,2,'cancelPower',{ability:'mutate'});
+  power(r,1,'attack',2); power(r,1,'greedy',3); go(r,1,'cancelPower',{ability:'greedy'});
+  assert.deepEqual(info(r,1).selected,[{id:'attack',ids:[2]}]); assert.deepEqual(info(r,2).selected,[]);
+  tick(r); assert(alive(r,2) && alive(r,3)); assert(!seat(r,1).fx.used.greedy);
+  assert.throws(()=>go(r,1,'cancelPower',{ability:'attack'}));
+  tick(r); tick(r); power(r,2,'mutate'); power(r,1,'attack',2); tick(r); assert(!alive(r,2));
+});
+
+test('行動の案内は同じ枠の別の能力や投票に代わる能力を未選択として数えない', () => {
+  const r=board(['強欲な人狼','魔女','能ある人狼','ギャンブラー','citizen','citizen','citizen','citizen']);
+  power(r,1,'greedy',6); assert(needsRoleChoice(info(r,1)));
+  power(r,1,'attack',5); assert(!needsRoleChoice(info(r,1)));
+  power(r,3,'spare'); assert(!needsRoleChoice(info(r,3)));
+  tick(r); tick(r); assert(needsRoleChoice(info(r,4))); power(r,4,'bankVote');
+  assert(!needsRoleChoice(info(r,4))); go(r,4,'cancelPower',{ability:'bankVote'});
+  assert(needsRoleChoice(info(r,4)));
+});
+
+test('狐憑きの呪殺・偽女王の継承後の見え方と、ねずみ娘に見える恋人の表示', () => {
+  const r=board(['wolf','seer','guard','fox','citizen','citizen','citizen']);
+  seat(r,3).fx.subs.push('狐憑き'); power(r,2,'scan',3); tick(r);
+  assert.equal(seat(r,3).fx.cause,'呪殺');
+  const queen=board(['wolf','女王','プリンセス','偽女王','citizen','citizen'],'vote');
+  vote(queen,1,2); tick(queen);
+  assert.equal(info(queen,3).role,'女王'); assert.equal(info(queen,4).players[2].role,'プリンセス');
+  const lovers=board(['wolf','ねずみ娘','悪女','seer','guard','citizen'],'opening');
+  power(lovers,3,'seduce',4,5); tick(lovers);
+  assert.equal(info(lovers,2).players[3].role,'恋人'); assert.equal(info(lovers,2).players[4].role,'恋人');
+});
+
+test('初日占いではサイコを通常の白候補から外し、候補が尽きたら本人に通知する', () => {
+  for(const counts of [{wolf:1,seer:1,'サイコ':3},{wolf:1,seer:1,'サイコ':2,guard:1}]){
+    const r=newRoom('TEST23');
+    for(let i=1;i<=5;i++)addPlayer(r,'席'+i);
+    go(r,1,'preset',{preset:'custom',counts}); go(r,1,'start');
+    const seer=r.players.find(p=>p.role==='seer'),guard=r.players.find(p=>p.role==='guard');
+    const result=info(r,seer.id).notes[0];
+    if(guard)assert.equal(result,'初日占い：'+guard.name+' は人狼ではありません。');
+    else assert.match(result,/対象となる人がいません/);
+    assert(!r.log.some(s=>s.includes('初日占い')));
+  }
+});
+
+test('決選が必要でも使った貯票と票交換は二度適用しない', () => {
+  const r=board(['wolf','ギャンブラー','citizen','citizen','citizen','citizen'],'vote');
+  power(r,2,'bankVote'); tick(r); tick(r); tick(r);
+  vote(r,2,3); vote(r,1,4); vote(r,5,4); tick(r);
+  assert.deepEqual([...r.runoff].sort(),[3,4]);
+  vote(r,2,3); vote(r,1,4); tick(r);
+  assert.equal(r.executed,null); assert.equal(votePower(r,seat(r,2)),1);
+});
+
+test('暗殺者に女王と女王騙りは同じ候補制限となり、詩人は失敗した暗殺を歌わない', () => {
+  const r=board(['wolf','女王','女王騙り','暗殺者','citizen','citizen']);
+  assert.deepEqual(info(r,4).powers[0].targets,[1,5,6]);
+  assert.throws(()=>power(r,4,'kill',3));
+  const poem=board(['wolf','暗殺者','サイコ','詩人','citizen','citizen']);
+  power(poem,2,'kill',3); tick(poem); assert(!alive(poem,2)); assert(alive(poem,3));
+  assert(!poem.log.some(s=>s.includes('暗殺者 が 席3')));
+});
+
+test('長老の死亡後も女王騙りが見え、番犬の飼い主を引き継いだ生霊はサイコを噛める', () => {
+  const r=board(['wolf','女王','女王騙り','長老','citizen','citizen'],'vote');
+  vote(r,1,4); tick(r);
+  assert.equal(info(r,5).players[1].role,null); assert.equal(info(r,5).players[2].role,'女王');
+  const dog=board(['wolf','生霊','番犬','サイコ','citizen','citizen'],'opening');
+  power(dog,2,'spirit',3); power(dog,3,'owner',4); tick(dog);
+  assert(!alive(dog,3)); assert.equal(info(dog,2).role,'番犬');
+  tick(dog); tick(dog); power(dog,2,'biteOwner',4); tick(dog);
+  assert(alive(dog,2)); assert.equal(seat(dog,4).fx.cause,'番犬');
+});
+
+test('マッチ売りは指定した狼の通常襲撃を止め、最後の一本を使った夜に倒れる', () => {
+  const r=board(['wolf','マッチ売り','citizen','citizen','citizen','citizen']);
+  for(let night=1;night<=3;night++){
+    power(r,1,'attack',3); power(r,2,'match',1); tick(r);
+    assert(alive(r,3)); assert.equal(seat(r,2).fx.matches,3-night);
+    assert.equal(alive(r,2),night<3);
+    if(night<3){tick(r);tick(r);}
+  }
+});
+
+test('最後の蘇る人狼の仮死では市民が勝ち、再戦時に復活予約も消える', () => {
+  const r=board(['蘇る人狼','citizen','citizen','citizen','citizen']);
+  power(r,1,'sleep'); tick(r);
+  assert.equal(r.winner,'市民陣営'); assert.deepEqual(r.victors,[2,3,4,5]);
+  go(r,1,'again'); assert.equal(r.phase,'lobby'); assert(!seat(r,1).fx.reviveDay);
 });

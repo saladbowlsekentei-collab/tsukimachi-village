@@ -324,3 +324,67 @@ test('human traitor counts for parity, living fox takes priority and dead player
   const u=fixture(['wolf','guard','citizen','citizen','citizen']);u.players[1].alive=false;
   assert.throws(()=>choose(u,2,3));
 });
+
+for (const winner of ['市民陣営', '人狼陣営']) {
+  test('標準村の5〜20人で、配役から夜明け・決着・再戦まで進む：' + winner, () => {
+    for (let size = 5; size <= 20; size++) {
+      const r = standardRoom(size);
+      const host = r.players[0];
+      let now=1000;
+      const send=(p,type,fields={})=>act(r,p,{type,turn:r.turn,...fields},now);
+      const expire=()=>{
+        assert(r.deadline>now);
+        now=r.deadline;
+        assert(advance(r,now));
+      };
+      send(host,'start');
+      const seer = r.players.find(p => p.role === 'seer');
+      const medium = r.players.find(p => p.role === 'medium');
+      const wolves = r.players.filter(p => p.role === 'wolf');
+      assert.match(view(r,seer).notes[0], /初日占い/);
+      for (let day = 1; day <= size; day++) {
+        assert.equal(r.phase,'day');
+        assert.equal(r.day,day);
+        const living = r.players.filter(p => p.alive);
+        const target = day > 1 && winner === '市民陣営'
+          ? wolves.find(p => p.alive) : living.find(p => !['wolf','seer','medium'].includes(p.role)) ?? seer;
+        send(seer.alive ? seer : living[0],'say',{text:'今日の投票先を相談します'});
+        const evening=r.deadline;
+        assert.equal(advance(r,evening-1),false);
+        expire();
+        assert.equal(r.phase,'vote');
+        assert.equal(r.deadline-evening,45_000);
+        assert.throws(() => send(living[0],'say',{text:'投票中'}));
+        for (const p of living) {
+          send(p,'choose',{target:p === target ? living.find(other => other !== p).id : target.id});
+        }
+        assert.equal(target.alive,false);
+        assert.equal(r.votes.at(-1).rows.length,living.length);
+        if (medium?.alive) assert.match(medium.notes.at(-1), new RegExp(target.name+' は'+(target.role==='wolf'?'人狼でした':'人狼ではありませんでした')));
+        if (r.phase === 'ended') break;
+        assert.equal(r.phase,'night');
+        const wolf = wolves.find(p => p.alive);
+        const prey = r.players.find(p => p.alive && p.role !== 'wolf' && p !== seer && p !== medium && p.role !== 'guard') ?? seer;
+        const guard = r.players.find(p => p.alive && p.role === 'guard' && p !== prey);
+        if (seer.alive) send(seer,'power',{ability:'scan',ids:[wolf.id]});
+        for (const w of wolves.filter(p => p.alive)) send(w,'power',{ability:'attack',ids:[prey.id]});
+        if (guard && winner === '市民陣営') send(guard,'power',{ability:'guard',ids:[prey.id]});
+        assert.equal(r.deadline-now,45_000);
+        assert.equal(advance(r,r.deadline-1),false);
+        expire();
+        assert.equal(prey.alive,!!guard && winner === '市民陣営');
+        if (seer.alive) assert.match(seer.notes.at(-1),new RegExp(wolf.name+' は人狼です'));
+        if (r.phase === 'ended') break;
+      }
+      assert.equal(r.phase,'ended');
+      assert.equal(r.winner,winner);
+      for (const p of view(r,host).players) {
+        assert.equal(p.won,['wolf','traitor'].includes(p.role) === (winner === '人狼陣営'));
+      }
+      send(host,'again');
+      assert.equal(r.phase,'lobby');
+      assert.equal(r.day,0);
+      assert.equal(r.players.every(p => p.alive && !p.role && !p.notes.length),true);
+    }
+  });
+}

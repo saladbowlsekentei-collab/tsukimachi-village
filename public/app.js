@@ -8,7 +8,7 @@ import { PrivateCall, audienceChanged } from './private-call.js';
 import { bindPushToTalk } from './push-to-talk.js';
 import { LocalCaptions } from './captions.js';
 import { plannedCounts, publicBoard, speakingOrder } from './board.js';
-import { roleGuide } from './role-guide.js';
+import { needsRoleChoice, roleGuide } from './role-guide.js';
 
 const $ = id => document.getElementById(id);
 const node = (tag, text, css) => {
@@ -159,12 +159,8 @@ function updateTabDots() {
     return;
   }
   const hasRequests = !!(state.joinRequests?.length);
-  const needsVote = state.phase === 'vote' && state.targets.length > 0 && !state.choice;
-  const needsPower = ['opening', 'night', 'judgment'].includes(state.phase) &&
-    ((state.powers.length > 0 && state.selected.length < state.powers.length) ||
-     (!state.powers.length && state.targets.length > 0 && !state.choice));
   const myTurn = ['appeal', 'defense'].includes(state.phase) && state.appealQueue[0] === state.me;
-  tabDots.get('stage').hidden = activeTab === 'stage' || !(hasRequests || needsVote || needsPower || myTurn);
+  tabDots.get('stage').hidden = activeTab === 'stage' || !(hasRequests || needsRoleChoice(state) || myTurn);
   tabDots.get('chat').hidden = activeTab === 'chat' || !unreadChat;
   tabDots.get('all').hidden = true;
   tabDots.get('voice').hidden = true;
@@ -792,7 +788,7 @@ function drawOverviewAlert() {
     box.hidden = false;
     return;
   }
-  if (state.phase === 'vote' && state.targets.length && !state.choice) {
+  if (state.phase === 'vote' && needsRoleChoice(state)) {
     const text = node('div');
     text.append(
       node('p', state.runoff ? '決選投票の時間です' : '夕方の投票の時間です'),
@@ -802,14 +798,11 @@ function drawOverviewAlert() {
     box.hidden = false;
     return;
   }
-  const pendingAction = ['opening', 'night', 'judgment'].includes(state.phase) &&
-    ((state.powers.length > 0 && state.selected.length < state.powers.length) ||
-     (!state.powers.length && state.targets.length > 0 && !state.choice));
-  if (pendingAction) {
+  if (needsRoleChoice(state)) {
     const text = node('div');
     text.append(
       node('p', state.phase === 'judgment' ? '最後の行動を選んでください' : '夜の行動を選んでください'),
-      node('p', '時間内なら選び直せます。', 'subtle')
+      node('p', state.phase === 'judgment' ? '決定すると結果に反映されます。' : '時間内なら選び直せます。', 'subtle')
     );
     box.append(text, button('進行で選ぶ →', () => nav('stage', true), 'primary'));
     box.hidden = false;
@@ -923,7 +916,15 @@ function drawPowers() {
     const submit = node('button', prior ? '選択を更新' : a.max ? 'この相手に決定' : a.label, 'primary');
     submit.disabled = !connected;
     row.append(submit);
-    if (prior) row.append(node('span', '選択済み', 'choice-info'));
+    if (prior) {
+      row.append(node('span', '選択済み', 'choice-info'));
+      if (['opening','night','vote','day'].includes(state.phase)) {
+        const cancel = button('選択を取り消す', () => send('cancelPower', { ability: a.id }));
+        cancel.type = 'button';
+        cancel.disabled = !connected;
+        row.append(cancel);
+      }
+    }
     form.append(row);
     form.onsubmit = e => {
       e.preventDefault();

@@ -1,4 +1,4 @@
-import {byId, drunk, enabled, live, wolf} from './role-world.mjs';
+import {byId, drunk, enabled, known, live, suppressed, wolf} from './role-world.mjs';
 
 export const openingActions={
   '怪盗':['steal','盗む'], '番犬':['owner','飼い主にする'], '生霊':['spirit','取り憑く'],
@@ -30,7 +30,7 @@ export function actions(r,p){
   }
   if(!p.alive || !enabled(r,p))return result;
   const f=p.fx;
-  if(r.phase==='opening'){
+  if(r.phase==='opening' || (r.phase==='day' && f.awaitingPartner)){
     const def=openingActions[p.role];
     if(def)add(def[0],def[1],p.role==='キューピット'?alive:others,def[2]||1);
     return result;
@@ -53,7 +53,7 @@ export function actions(r,p){
     if(r.sickNight===r.day)return result;
     const prey=others.filter(o=>!wolf(o)||o.role==='一匹狼' && p.role!=='一匹狼');
     add('attack','襲撃する',prey,1+(r.banked||0),'main',1);
-    if(alive.some(o=>o.role==='能ある人狼'))add('spare','襲撃を見送る',[],0);
+    if(alive.some(o=>o.role==='能ある人狼' && !drunk(o)))add('spare','襲撃を見送る',[],0);
     if(alive.some(o=>o.role==='ギャンブル狼'))add('stockAttack','襲撃を貯める',[],0);
     if(p.role==='強欲な人狼'&&!f.used.greedy)add('greedy','もう一人襲撃する',prey,1,'extra');
     if(p.role==='一途な人狼'&&!f.used.pierce)add('pierce','命がけで襲撃する',prey);
@@ -62,7 +62,7 @@ export function actions(r,p){
   const def=nightActions[p.role];
   if(def && (!def[2] || !f.used[def[0]])){
     const [id,label]=def;
-    const pool=id==='shrine'||id==='mutate'?[]:id==='deadRead'?dead:
+    const pool=id==='shrine'||id==='mutate'?[]:id==='deadRead'?dead:id==='kill'?others.filter(o=>known(r,p,o)!=='女王'):
       ['inject','bomb'].includes(id)?alive:id==='bless'?others.filter(o=>!f.blessed.includes(o.id)):
       id==='gift'?others.filter(o=>!f.gifts.includes(o.id)):id==='infect'?others.filter(o=>!o.fx.infected&&!['ゾンビ','襲撃のゾンビ'].includes(o.role)):others;
     add(id,label,pool,['shrine','mutate'].includes(id)?0:1);
@@ -96,7 +96,7 @@ export function readyVote(r,p){
 }
 export const ballot = (r,p) => !p.left && (p.alive || (p.fx.graveVote && !drunk(p) && !r.elderLost));
 export function votePower(r,p) {
-  const natural=p.role==='市長' && enabled(r,p)?2:1;
+  const natural=p.role==='市長' && !suppressed(r,p)?2:1;
   const boosted=p.fx.blessDay===r.day?(hasPlague(p)?3:2):0;
   return Math.max(boosted,Math.max(0,natural+(p.fx.stock||0)-(hasPlague(p)?1:0)));
 }

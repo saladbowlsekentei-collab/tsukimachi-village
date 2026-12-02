@@ -1,4 +1,4 @@
-import {byId, change, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, team, tell, wolf, zombie} from './role-world.mjs';
+import {byId, change, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
 
 const compulsory=new Set(['後追い','突然死','退出']);
 export function die(r,p,cause,forced=false) {
@@ -13,14 +13,14 @@ export function die(r,p,cause,forced=false) {
   }
   p.alive=false;p.fx.cause=cause;p.fx.deathDay=r.day;p.fx.deathPhase=r.phase;
   remember(r,p.name+' が脱落（'+cause+'）');
-  r.deaths.push({p,cause,active:enabled(r,p)});
+  r.deaths.push({p,cause,active:enabled(r,p),passive:!suppressed(r,p)});
   return true;
 }
 export function settle(r) {
   while(r.deaths.length) {
     const batch=r.deaths.splice(0), wolfLost=batch.some(d=>wolf(d.p)&&d.cause!=='仮死');
     const retaliations=[];
-    for(const {p,cause,active} of batch){
+    for(const {p,cause,active,passive} of batch){
       if(cause==='仮死'||cause==='退去')continue;
       const first=cause==='処刑', bitten=cause==='人狼の襲撃', attacked=bitten||cause==='狐の襲撃'||cause==='ゾンビの襲撃';
       if(first || cause==='突然死' || cause==='退出'){
@@ -29,7 +29,7 @@ export function settle(r) {
           tell(m,result);remember(r,m.name+'の'+result);
         }
       }
-      if(active && ((p.role==='猫又' && (first||bitten))||(p.role==='人狼キラー' && bitten)||(p.role==='黒猫' && first))){
+      if(passive && ((p.role==='猫又' && (first||bitten))||(p.role==='人狼キラー' && bitten)||(p.role==='黒猫' && first))){
         const pool=live(r).filter(o=>p.role==='黒猫'?!wolf(o):bitten?wolf(o):true);
         retaliations.push(pick(pool));
       }
@@ -39,8 +39,8 @@ export function settle(r) {
         p.fx.awake=true;note(r,'悪魔が覚醒しました。');r.pending.push({actor:p.id,type:'minion'});
       }
       if(p.role==='呪狼' && first){r.curseDay=r.day;note(r,'呪狼の呪いが今夜の村を覆います。');}
-      if(p.role==='病人' && active && bitten)r.sickNight=r.day+1;
-      if(p.role==='長老' && active){r.elderLost=true;for(const o of r.players){delete o.fx.holy;delete o.fx.shrineThrough;}}
+      if(p.role==='病人' && passive && bitten)r.sickNight=r.day+1;
+      if(p.role==='長老' && passive){r.elderLost=true;for(const o of r.players){delete o.fx.holy;delete o.fx.shrineThrough;}}
       if(p.role==='墓場の司祭' && active && r.phase==='night' && !p.left)p.fx.graveVote=true;
       if(p.role==='ギャンブル狼' && !live(r).some(o=>o.role==='ギャンブル狼'))r.banked=0;
       for(const spirit of live(r).filter(o=>o.role==='生霊' && o.fx.spirit===p.id && enabled(r,o))){
@@ -59,7 +59,7 @@ export function settle(r) {
     for(const o of retaliations)die(r,o,'道連れ');
     if(wolfLost)for(const o of r.players.filter(o=>o.fx.hoodSleeping)){o.fx.hoodWake=true;}
     const remaining=live(r);
-    if(!remaining.some(p=>p.role==='seer')) for(const o of remaining.filter(o=>o.role==='占い師の弟子' && enabled(r,o)))change(o,'seer');
+    if(!remaining.some(p=>p.role==='seer')) for(const o of remaining.filter(o=>o.role==='占い師の弟子' && !suppressed(r,o)))change(o,'seer');
     if(!remaining.some(wolf))for(const o of remaining.filter(o=>o.role==='人狼の末裔'))change(o,'wolf');
     if(!remaining.some(zombie)){
       for(const o of remaining.filter(o=>o.role==='ゾンビマニア' && o.fx.infected))change(o,'ゾンビ');
@@ -81,7 +81,7 @@ export function winningSide(r) {
   if(side && alive.some(p=>p.fx.partners.some(id=>byId(r,id)?.alive)))side='恋人陣営';
   if(alive.some(zombie)&&alive.every(p=>zombie(p)||p.fx.infected))side='ゾンビ陣営';
   if(side && alive.some(p=>p.fx.minion))side='悪魔陣営';
-  if(side && alive.some(p=>p.role==='チキン' && team(p)==='市民陣営' && enabled(r,p)))side='市民陣営';
+  if(side && alive.some(p=>p.role==='チキン' && team(p)==='市民陣営' && !suppressed(r,p)))side='市民陣営';
   return side;
 }
 export function winners(r,side) {
@@ -93,6 +93,7 @@ export function winners(r,side) {
     else if(f.partners.length)win=side==='恋人陣営' && p.alive && f.partners.some(id=>byId(r,id)?.alive);
     else if(has(p,'狐憑き'))win=side==='妖狐';
     if (p.role==='キューピット' && !f.partners.length)win=side==='恋人陣営' && f.cupid?.every(id=>byId(r,id)?.alive);
+    if (p.role==='悪女' && !f.partners.length && !f.minion && !f.awake)win=false;
     if (zombie(p) && side==='ゾンビ陣営')win=true;
     const partyWin=win;
     switch(p.role){

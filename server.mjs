@@ -246,7 +246,7 @@ export function attachVillageSessions(wss) {
           for(const p of room.players.filter(p=>p===player || oldListeners.includes(p) || canHear(room,player,p,'text'))){
             sendState(room,p);
           }
-        } else if (['choose','power'].includes(msg.type) && oldTurn === room.turn) sendState(room,player);
+        } else if (['choose','power','cancelPower'].includes(msg.type) && oldTurn === room.turn) sendState(room,player);
         else push(room);
       } catch (e) {
         send(ws, { type: 'error', ...(['talkChannel','roomVoice'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
