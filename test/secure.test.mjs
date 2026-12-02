@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newEndpoint,newSecret,newIdentity,header,sealFrame,openFrame,HEADER,PACK_CHAT_VERSION,safetyNumber} from '../public/secure.js';
+import {newEndpoint,newSecret,newIdentity,header,sealFrame,openFrame,HEADER,PART,PACK_CHAT_VERSION,privateChatVersions,safetyNumber} from '../public/secure.js';
 import {audienceChanged} from '../public/private-call.js';
 import {bindPushToTalk} from '../public/push-to-talk.js';
 import {Voice} from '../public/audio.js';
@@ -211,6 +211,40 @@ test('afterlife clients encrypt text and voice independently and stop accepting 
   b.update({...b.state,turn:8,phase:'day',channel:null,chatChannel:null,voicePeers:[],chatPeers:[]});
   await b.receive(packet.buffer,never,never);
   clients.forEach(c=>c.close());
+});
+
+test('overlapping faction and lover chats address and decrypt only the selected thread',async()=>{
+  const {PrivateCall}=await import('../public/private-call.js');
+  const secret=newSecret(), names=['一','二','三','四'];
+  const endpoints=await Promise.all(names.map(async n=>newEndpoint(secret,n,await newIdentity())));
+  const players=names.map((name,i)=>({id:i+1,name,alive:true,connected:true,peer:endpoints[i].peer}));
+  const rooms=[{id:'foxes',members:[1,2]},{id:'lovers-1-3',members:[1,3]},{id:'lovers-1-4',members:[1,4]}];
+  const states=players.map(p=>({code:'GROUP2',me:p.id,turn:8,phase:'vote',players,channel:null,chatChannel:null,
+    factionChats:rooms.filter(r=>r.members.includes(p.id))}));
+  const fail=()=>assert.fail('unexpected private delivery');
+  const clients=endpoints.map((endpoint,i)=>{const c=new PrivateCall(endpoint,fail);c.update(states[i]);return c;});
+  for(let i=0;i<100 && !clients.every(c=>[...c.peers.values()].every(p=>p.keys));i++)await new Promise(r=>setTimeout(r,5));
+  const sender=clients[0];
+  for(const room of rooms){
+    const version=privateChatVersions[room.id.split('-')[0]], target=room.members[1];
+    let packet;
+    assert(await sender.sendChat('typed','相談',()=>true,wire=>{packet=wire;},version,room.id));
+    assert.equal(packet.length,HEADER+PART);assert.equal(packet[0],version);assert.equal(packet[HEADER],target);
+    assert(!Buffer.from(packet).includes(Buffer.from('相談')));packet[HEADER]=1;
+    const seen=[];
+    for(const [i,c] of clients.entries())await c.receive(packet.buffer,fail,(...args)=>seen.push([i+1,...args]));
+    assert.deepEqual(seen,[[target,1,room.id,'相談']]);
+    assert.equal(await sender.sendChat('caption','音声',()=>true,fail,version,room.id),false);
+  }
+  let late;
+  const room=rooms[1], version=privateChatVersions.lovers;
+  assert(await sender.sendChat('typed','次',()=>true,wire=>{late=wire;},version,room.id));
+  late[HEADER]=1;
+  clients[2].update({...states[2],factionChats:[]});
+  await clients[2].receive(late.buffer,fail,fail);
+  const queued=sender.sendChat('typed','旧宛先',()=>true,fail,version,room.id);
+  sender.update({...states[0],factionChats:[rooms[2]]});assert.equal(await queued,false);
+  for(const c of clients)c.close();
 });
 
 test('local captions process only opted-in presses and discard cancelled and switched-off results',t=>{

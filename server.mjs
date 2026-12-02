@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, view } from './game.mjs';
 import { MAX_PLAYERS } from './public/rules.js';
-import { HEADER, PART, VERSION, CHAT_VERSION, PACK_CHAT_VERSION, safetyNumber, verifyChallenge } from './public/secure.js';
+import { HEADER, PART, VERSION, frameMedia, safetyNumber, verifyChallenge } from './public/secure.js';
 
 const assets = new Map(Object.entries({
   '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'],
@@ -106,7 +106,7 @@ export function attachVillageSessions(wss) {
     let room, player, waiting, waitTimer;
     const nonce=randomBytes(32).toString('base64url');
     let authenticating=false;
-    const lastSeq={ [VERSION]:0, [CHAT_VERSION]:0, [PACK_CHAT_VERSION]:0 };
+    const lastSeq={};
     let commands = 0, frames = 0, windowStart = 0;
     ws.heartbeat = true;
     ws.on('pong', () => { ws.heartbeat = true; });
@@ -170,13 +170,13 @@ export function attachVillageSessions(wss) {
       if (binary && frames > 40) return;
       if (room && advance(room, now)) push(room);
       if (binary) {
-        if (!player || data.length < HEADER+PART || (data.length-HEADER)%PART || !Object.hasOwn(lastSeq,data[0]) ||
-            data.readUInt32BE(1)!==room.turn || data.readUInt32BE(5)<=lastSeq[data[0]]) return;
+        const medium=frameMedia[data[0]];
+        if (!player || !medium || data.length < HEADER+PART || (data.length-HEADER)%PART ||
+            data.readUInt32BE(1)!==room.turn || data.readUInt32BE(5)<=(lastSeq[data[0]]??0)) return;
         lastSeq[data[0]]=data.readUInt32BE(5);
         const seen=new Set();
         for (let i=HEADER;i<data.length;i+=PART) {
           const id=data[i], dest=room.players.find(p=>p.id===id);
-          const medium=data[0]===PACK_CHAT_VERSION?'pack':data[0]===CHAT_VERSION?'text':'voice';
           if (!dest || seen.has(id) || !canHear(room,player,dest,medium)) continue;
           seen.add(id);
           const peer = sockets.get(dest);
@@ -256,7 +256,7 @@ export function attachVillageSessions(wss) {
         }
         else push(room);
       } catch (e) {
-        send(ws, { type: 'error', ...(['talkChannel','roomVoice'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
+        send(ws, { type: 'error', ...(['talkChannel','roomVoice','choose'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
         if (!player) ws.close(1008);
       }
     });

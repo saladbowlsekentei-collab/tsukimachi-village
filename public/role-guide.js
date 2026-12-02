@@ -391,7 +391,7 @@ export function roleGuide(id) {
 
 export function needsRoleChoice(state) {
   const {phase, powers = [], selected = [], choice, targets = []} = state;
-  if (state.moderation?.powerTimeout && powers.length && !selected.length) return true;
+  if (state.powerRequired) return true;
   if (phase === 'vote') {
     return targets.length > 0 && !choice && !powers.some(p => p.slot === 'main' && selected.some(m => m.id === p.id));
   }

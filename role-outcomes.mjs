@@ -2,7 +2,7 @@ import {announce, giveReading, byId, change, enabled, fox, has, inheritRole, liv
 
 const compulsory=new Set(['後追い','突然死','退出']);
 export function expireUnused(r,players) {
-  for(const p of players)if(die(r,p,'突然死'))announce(r,p.name+' が時間切れで脱落しました。');
+  for(const p of players)if(die(r,p,'突然死'))announce(r,p.name+' が時間切れで脱落しました。',r.day,null,'timeout');
 }
 export function die(r,p,cause,forced=false) {
   if(!p?.alive)return false;
@@ -14,7 +14,7 @@ export function die(r,p,cause,forced=false) {
     if(enabled(r,p) && (p.fx.shrineThrough>r.day || p.fx.shrineThrough===r.day && r.phase!=='night'))return false;
     if(p.fx.holy && !r.elderLost && !(r.phase==='night' && r.curseDay===r.day)){delete p.fx.holy;return false;}
   }
-  p.alive=false;p.fx.cause=cause;p.fx.deathDay=r.day;p.fx.deathPhase=r.phase;
+  p.alive=false;p.fx.cause=cause;p.fx.deathDay=r.day;p.fx.deathPhase=r.phase;delete p.fx.ironDue;
   remember(r,p.name+' が脱落（'+cause+'）');
   r.deaths.push({p,cause,active:enabled(r,p),passive:!suppressed(r,p)});
   return true;
@@ -127,5 +127,5 @@ export function execute(r,p) {
   const died=die(r,p,'処刑');
   if(died)r.executed=p.id;
   const result=p.name+(died?' が処刑されました。':' は処刑を生き延びました。');
-  note(r,result);announce(r,result);
+  note(r,result);announce(r,result,r.day,null,died?'execution':null);
 }

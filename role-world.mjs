@@ -16,9 +16,9 @@ export const zombie = p => ['ゾンビ','襲撃のゾンビ'].includes(p.role);
 export const has = (p,sub) => p.fx.subs.includes(sub);
 export const nameOf = role => roles[role]?.[0] || role;
 export function note(r,line){r.log.push(line);if(r.log.length>80) r.log.shift();}
-export function announce(r,text,day=r.day,claimant=null) {
+export function announce(r,text,day=r.day,claimant=null,kind=null) {
   if(claimant!==null)r.news=r.news.filter(e=>e.day!==day || e.claimant!==claimant);
-  r.news.push({day,text,claimant});
+  r.news.push({day,text,claimant,...(kind && {kind})});
   if(r.news.length>200)r.news.shift();
 }
 export function giveReading(p,text) {
@@ -88,8 +88,11 @@ export function pair(a,b){
 }
 const transformations={'光の使徒':'市民陣営','闇の化身':'人狼陣営','銀色の影':'other'};
 function transform(r,deck,counts) {
-  const reserved=new Set([...deck,...Object.keys(counts||{}).filter(id=>counts[id]>0)]);
-  for(const p of r.players.filter(p=>Object.hasOwn(transformations,p.role))) {
+  const configured=new Set([...deck,...Object.keys(counts||{}).filter(id=>counts[id]>0)]);
+  const reserved=new Set(configured);
+  const changing=r.players.filter(p=>Object.hasOwn(transformations,p.role));
+  // Fill the required wolf seats before a transformation can add another fox.
+  for(const p of changing.filter(p=>p.role==='闇の化身').concat(changing.filter(p=>p.role!=='闇の化身'))) {
     const group=transformations[p.role];
     const bound=r.players.length<=6?1:r.players.length<=11?2:r.players.length<=16?3:4;
     const needWolf=group==='人狼陣営' && r.players.filter(wolf).length<bound;
@@ -100,13 +103,15 @@ function transform(r,deck,counts) {
       if(r.players.length-foxesAfter<=2*wolvesAfter)return false;
       if(conflictWith(id,reserved))return false;
       if(id==='人狼王' && Math.min(bound,r.players.filter(o=>wolf(o)||o.role==='闇の化身').length)<2)return false;
-      if(reserved.has(id)||overlays.has(id)||Object.hasOwn(transformations,id)||['双子','ささやく双子','貴族','奴隷','呪われし者','プリンセス','偽占い師','偽女王'].includes(id))return false;
+      if(configured.has(id)||overlays.has(id)||Object.hasOwn(transformations,id)||['双子','ささやく双子','貴族','奴隷','呪われし者','プリンセス','偽占い師','偽女王'].includes(id))return false;
       if(dependencies[id] && !dependencies[id].some(k=>reserved.has(k)))return false;
       if(group==='other') return !['市民陣営','人狼陣営'].includes(faction(id));
       return faction(id)===group && (group!=='人狼陣営'||wolfKinds.has(id)===needWolf);
     });
     const before=p.role;
-    p.role=pick(candidates) || (needWolf?'wolf':group==='市民陣営'?'citizen':group==='人狼陣営'?'traitor':'コウモリ男');
+    if(!candidates.length)throw Error(before+'の変化先を割り当てられません。村の配役を確認してください。');
+    const unused=candidates.filter(id=>!reserved.has(id));
+    p.role=pick(unused.length?unused:candidates);
     reserved.add(p.role);p.fx.origin=before;
   }
 }
@@ -165,17 +170,41 @@ export function companions(r,p) {
   if(p.fx.word)lines.push('今日のお題：'+p.fx.word+'。議論中の「村への発言」に含めて送信してください。');
   return lines;
 }
+function whisperFaction(p) {
+  if(parentFox(p)||p.role==='ささやく背教者')return 'foxes';
+  if(zombie(p)||p.role==='囁くゾンビ博士')return 'zombies';
+  return null;
+}
 function baseGroups(r,p) {
   if(!p.role||p.left||drunk(p)||!p.alive)return [];
   const g=[];
   if((wolf(p)&&p.role!=='一匹狼')||p.role==='ささやく狂人')g.push('wolves');
-  if(parentFox(p)||p.role==='ささやく背教者')g.push('foxes');
-  if(zombie(p)||p.role==='囁くゾンビ博士')g.push('zombies');
+  const faction=whisperFaction(p);
+  if(faction)g.push(faction);
   if(p.role==='ささやく双子' && p.fx.twin && !suppressed(r,p))g.push('twins-'+Math.min(p.id,p.fx.twin));
   return g;
 }
+function privateChatEligible(r,p) {
+  return !!p.role && !['lobby','ended'].includes(r.phase) && p.alive && !p.left && !drunk(p);
+}
 export function packMember(r,p) {
-  return !['lobby','ended'].includes(r.phase) && p.alive && !p.left && !drunk(p) && wolf(p) && p.role!=='一匹狼';
+  return privateChatEligible(r,p) && wolf(p) && p.role!=='一匹狼';
+}
+function loverPair(a,b) {
+  return a.fx.partners.includes(b.id) || a.fx.fakeLover===b.id || b.fx.fakeLover===a.id;
+}
+export function factionChats(r,p) {
+  if(!privateChatEligible(r,p))return [];
+  const rooms=[], eligible=r.players.filter(o=>privateChatEligible(r,o));
+  const id=whisperFaction(p);
+  if(id)rooms.push({id,members:eligible.filter(o=>whisperFaction(o)===id).map(o=>o.id)});
+  for(const o of eligible){
+    if(o!==p && loverPair(p,o)){
+      const members=[p.id,o.id].sort((a,b)=>a-b);
+      rooms.push({id:'lovers-'+members.join('-'),members});
+    }
+  }
+  return rooms;
 }
 export function groups(r,p) {
   if(p.left||drunk(p)||!p.alive)return [];
@@ -199,6 +228,11 @@ export function channel(r,p,medium='voice') {
 export function canHear(r,a,b,medium='voice'){
   if(a===b||b.left||!a.connected||!b.connected)return false;
   if(medium==='pack')return packMember(r,a) && packMember(r,b);
+  if(['foxes','zombies','lovers'].includes(medium)){
+    if(!privateChatEligible(r,a)||!privateChatEligible(r,b))return false;
+    return medium==='lovers'?loverPair(a,b):whisperFaction(a)===medium && whisperFaction(b)===medium;
+  }
+  if(medium!=='voice' && medium!=='text')return false;
   const c=channel(r,a,medium);return !!c && (c==='village'||channel(r,b,medium)===c);
 }
 export const readRole = p=>['大狼','新種の人狼'].includes(p.role)?'citizen':p.role;

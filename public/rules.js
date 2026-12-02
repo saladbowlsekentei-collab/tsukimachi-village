@@ -337,7 +337,9 @@ export function customProblem(counts, players) {
   for (const r of ['双子','ささやく双子','恋人']) if ((counts[r]||0)%2) return r+'は2人1組で指定してください。';
   if ((counts['貴族']||0)!==(counts['奴隷']||0)) return '貴族と奴隷は同じ人数にしてください。';
   for (const sub of overlays) {
-    if ((counts[sub]||0)>sum(roleIds.filter(r=>!overlays.has(r) && overlayEligible(r,sub)))) return sub+'を付けられる参加者が足りません。';
+    const changingToWolf=sub==='狐憑き'?dealtWolves-wolves:0;
+    const eligible=sum(roleIds.filter(r=>!overlays.has(r) && overlayEligible(r,sub)))-changingToWolf;
+    if ((counts[sub]||0)>eligible) return sub+'を付けられる参加者が足りません。';
   }
   if (players === undefined) return '';
   if (players < total) return 'この配役で始めるには、あと'+(total-players)+'人の参加が必要です。';

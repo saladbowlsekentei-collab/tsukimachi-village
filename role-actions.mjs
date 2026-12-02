@@ -1,4 +1,4 @@
-import {byId, drunk, enabled, known, live, suppressed, wolf} from './role-world.mjs';
+import {byId, drunk, enabled, known, live, packMember, suppressed, wolf} from './role-world.mjs';
 
 export const openingActions={
   '怪盗':['steal','盗む'], '番犬':['owner','飼い主にする'], '生霊':['spirit','取り憑く'],
@@ -91,8 +91,19 @@ export function setMove(r,p,id,ids) {
   r.moves.set(p.id,slots);
   return slots[option.slot];
 }
+export function owesPower(r,p,options) {
+  if(!r.moderation.powerTimeout || !p.alive || !options.length || Object.keys(r.moves.get(p.id)||{}).length)return false;
+  if(r.phase==='vote' && options.some(a=>a.id==='bankVote') && byId(r,r.choices.get(p.id))?.alive)return false;
+  if(r.phase==='night' && packMember(r,p)){
+    return !r.players.some(other=>{
+      const move=r.moves.get(other.id)?.main;
+      return packMember(r,other) && ['attack','pierce'].includes(move?.id) && move.ids.every(id=>byId(r,id)?.alive);
+    });
+  }
+  return true;
+}
 export function readyVote(r,p){
-  if(r.moderation.powerTimeout && actions(r,p).length && !Object.keys(r.moves.get(p.id)||{}).length)return false;
+  if(r.moderation.powerTimeout && owesPower(r,p,actions(r,p)))return false;
   return r.abstain.includes(p.id)||r.choices.has(p.id)||!!r.moves.get(p.id)?.main || !r.players.some(o=>o.alive&&o!==p&&(!r.runoff.length||r.runoff.includes(o.id)));
 }
 export const ballot = (r,p) => !p.left && (p.alive || (p.fx.graveVote && !drunk(p) && !r.elderLost));

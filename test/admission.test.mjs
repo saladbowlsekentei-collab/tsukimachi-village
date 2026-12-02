@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
 import {WebSocket} from 'ws';
 import {attachVillageSessions} from '../server.mjs';
-import {CHAT_VERSION, HEADER, VERSION, header, newEndpoint, newIdentity, newSecret, openFrame, safetyNumber, sealFrame, signChallenge, verifyChallenge} from '../public/secure.js';
+import {CHAT_VERSION, HEADER, VERSION, header, newEndpoint, newIdentity, newSecret, openFrame, privateChatVersions, safetyNumber, sealFrame, signChallenge, verifyChallenge} from '../public/secure.js';
 import {join, login, request, saveLineup, sessionTests, type, waitFor} from './room-flow.mjs';
 
 // Use the production message handlers with two in-memory event queues per seat.
@@ -35,6 +35,30 @@ function memoryVillage(t) {
 }
 
 sessionTests(memoryVillage);
+
+test('a daytime faction text frame reaches only the eligible endpoint through the relay',async t=>{
+  const server=memoryVillage(t), secret=newSecret(), host=await login(server,'create','村主',secret), seats=[host];
+  await saveLineup(host.ws,{wolf:1,fox:1,'ささやく背教者':1,'背徳者':1,citizen:1});
+  for(let i=2;i<=5;i++)seats.push(await join(server,host,'席'+i,secret));
+  const started=seats.map(p=>waitFor(p.ws,m=>m.state?.phase==='day'));
+  host.ws.send(JSON.stringify({type:'start',turn:0}));
+  const states=(await Promise.all(started)).map(m=>m.state);
+  const sender=states.find(s=>s.role==='fox'), mate=states.find(s=>s.role==='ささやく背教者');
+  const endpoint=seats[sender.me-1].endpoint, ws=seats[sender.me-1].ws;
+  const keys=[];
+  const received=[];
+  for(const state of states.filter(s=>s!==sender)){
+    const seat=seats[state.me-1], p=state.players.find(p=>p.id===state.me);
+    keys.push([p.id,(await endpoint.link(host.code,p.name,seat.endpoint.peer)).send]);
+    seat.ws.on('message',(buf,binary)=>{if(binary)received.push([p.id,buf[0]]);});
+  }
+  for(const medium of ['foxes','zombies','lovers','pack']){
+    const version=privateChatVersions[medium];
+    ws.send(await sealFrame(header(sender.turn,1,version),sender.me,keys,new Uint8Array(1280)));
+  }
+  await request(ws,{type:'refresh'},type('state'));
+  assert.deepEqual(received,[[mate.me,privateChatVersions.foxes]]);
+});
 
 test('a host can leave the capacity open, save one role, and clear all roles as people arrive', async t => {
   const server = memoryVillage(t), secret = newSecret();

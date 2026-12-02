@@ -1,6 +1,6 @@
 import {draftProblem, faction, lineup, MAX_PLAYERS, presets, roleCounts, roles} from './public/rules.js';
-import {announce, byId, canHear, change, channel, cityMember, companions, enabled, firstReadings, fresh, groups, initialize, known, knownSubRoles, live, nameOf, note, packMember, pick, remember, selfRole, suppressed, team, tell, wolf} from './role-world.mjs';
-import {actions, allMoves, ballot, openingActions, readyVote, setMove, votePower} from './role-actions.mjs';
+import {announce, byId, canHear, change, channel, cityMember, companions, enabled, factionChats, firstReadings, fresh, giveReading, groups, initialize, known, knownSubRoles, live, nameOf, note, packMember, pick, remember, selfRole, suppressed, team, tell, wolf} from './role-world.mjs';
+import {actions, allMoves, ballot, openingActions, owesPower, readyVote, setMove, votePower} from './role-actions.mjs';
 import {die, execute, expireUnused, settle, winners, winningSide} from './role-outcomes.mjs';
 import {completeSoberChoices, depart, morning, night, opening} from './role-night.mjs';
 
@@ -11,7 +11,7 @@ const publicSpeech = phase => phase==='day'||speakingTurn(phase);
 export const minimum = preset => preset === 'fox' ? 7 : 5;
 function roundData(){
   return {winner:'',victors:[],choices:new Map(),moves:new Map(),runoff:[],log:[],pending:[],deaths:[],
-    executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],abstain:[],continuation:null,resume:null,
+    executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],enemyBallots:[],abstain:[],continuation:null,resume:null,
     appealQueue:[],chat:[],chatSerial:0,votes:[],reports:[],recap:[],news:[],extensionsUsed:0};
 }
 function checkCapacity(capacity, occupied = 0) {
@@ -110,7 +110,7 @@ function beginVote(r,now){
   after(r,'hold',now);
 }
 function resolveVote(r,now) {
-  const counts=new Map(), noncityVotes=new Set(), insightVotes=[];
+  const counts=new Map(), noncityVotes=new Set(r.enemyBallots), insightVotes=[];
   const extras=(r.runoff.length?r.ballotExtras:allMoves(r)).filter(m=>!byId(r,m.actor).left);
   const round={day:r.day,runoff:!!r.runoff.length,rows:[],graveRows:[],result:''};
   for(const p of r.players.filter(p=>ballot(r,p))){
@@ -128,7 +128,7 @@ function resolveVote(r,now) {
     if(n && team(p)!=='市民陣営')noncityVotes.add(o.id);
   }
   for(const [p,o] of insightVotes){
-    if(counts.get(o.id)===1)tell(p,'心眼：'+o.name+' は'+nameOf(o.role)+'です。');
+    if(counts.get(o.id)===1)giveReading(p,'心眼：'+o.name+' は'+nameOf(o.role)+'です。');
   }
   for(const m of extras.filter(m=>m.id==='swap' && !r.runoff.length)){
     byId(r,m.actor).fx.used.swap=true;
@@ -141,7 +141,7 @@ function resolveVote(r,now) {
   r.votes.push(round);
   if(r.votes.length>100)r.votes.shift();
   if(tied.length>1 && !r.runoff.length){
-    r.runoff=tied;r.ballotExtras=extras;r.abstain=extras.filter(m=>m.id!=='disguise').map(m=>m.actor);
+    r.runoff=tied;r.ballotExtras=extras;r.enemyBallots=[...noncityVotes];r.abstain=extras.filter(m=>m.id!=='disguise').map(m=>m.actor);
     round.result='同票で決選へ：'+tied.map(id=>byId(r,id).name).join('、');
     note(r,round.result);remember(r,round.result);announce(r,round.result);
     r.appealQueue=[...tied].sort((a,b)=>a-b);
@@ -177,7 +177,7 @@ function resolveVote(r,now) {
         if(o.alive){if(faction(o.role)==='市民陣営'){change(o,'traitor');tell(p,o.name+' は狂人になりました。');}else die(r,p,'誘惑失敗');}break;
     }
   }
-  r.runoff=[];r.abstain=[];r.ballotExtras=[];after(r,'night',now);
+  r.runoff=[];r.abstain=[];r.ballotExtras=[];r.enemyBallots=[];after(r,'night',now);
 }
 function judgment(r,p,id,now){
   const index=r.pending.findIndex(q=>q.actor===p.id);
@@ -191,9 +191,7 @@ function judgment(r,p,id,now){
 }
 function unusedPowers(r) {
   if(!r.moderation.powerTimeout)return [];
-  const packActed=live(r).some(p=>packMember(r,p) && ['attack','pierce','spare','stockAttack'].includes(r.moves.get(p.id)?.main?.id));
-  return live(r).filter(p=>actions(r,p).length && !Object.keys(r.moves.get(p.id)||{}).length &&
-    !(r.phase==='night' && packMember(r,p) && packActed));
+  return live(r).filter(p=>owesPower(r,p,actions(r,p)));
 }
 function finishTimedPhase(r,now,missed=[]) {
   if(r.phase!=='night' && missed.length){expireUnused(r,missed);settle(r);}
@@ -236,7 +234,7 @@ function forceScene(r,target,now) {
     r.executed=null;
     announce(r,'村主が夜に進めました。処刑はありません。');
   }
-  r.runoff=[];r.ballotExtras=[];r.abstain=[];r.appealQueue=[];
+  r.runoff=[];r.ballotExtras=[];r.enemyBallots=[];r.abstain=[];r.appealQueue=[];
   phase(r,target,now);
   after(r,'hold',now);
 }
@@ -382,6 +380,7 @@ export function view(r,p) {
     catalogVersion:3,winner:r.winner,log:r.log,chat:r.chat,moderation:r.moderation,appealQueue:speakingTurn(r.phase)?r.appealQueue:[],
     news:r.news,extensionsUsed:r.extensionsUsed,readings:p.readings,
     pack:packMember(r,p)?r.players.filter(o=>packMember(r,o)).map(o=>o.id):[],
+    factionChats:factionChats(r,p),
     packVotes:r.phase==='night' && packMember(r,p)?allMoves(r).filter(m=>['attack','pierce'].includes(m.id) && packMember(r,byId(r,m.actor))).map(m=>({from:m.actor,targets:m.ids})):[],
     reports:r.reports,votes:r.moderation.showVotes?r.votes.map(({graveRows,rows,...round})=>({...round,rows:ended?[...rows,...graveRows]:rows})):[],
     ...(ended?{recap:r.recap}:{}),
@@ -389,7 +388,7 @@ export function view(r,p) {
     notes:p.notes,companions:play?companions(r,p):[],channel:channel(r,p),channels:night?groups(r,p):[],
     voicePeers:night?r.players.filter(o=>canHear(r,p,o)).map(o=>o.id):[],
     chatChannel:channel(r,p,'text'),chatPeers:night?r.players.filter(o=>canHear(r,p,o,'text')).map(o=>o.id):[],
-    powers:options,selected:Object.values(r.moves.get(p.id)||{}).map(({id,ids})=>({id,ids})),
+    powers:options,powerRequired:owesPower(r,p,options),selected:Object.values(r.moves.get(p.id)||{}).map(({id,ids})=>({id,ids})),
     choice:r.choices.get(p.id)??null,targets:targets(r,p).map(t=>t.id),
     players:r.players.map(o=>({id:o.id,name:o.name,alive:o.alive,connected:o.connected,peer:o.peer,claims:o.claims,role:known(r,p,o),
       ...(ended?{won:r.victors.includes(o.id),subs:o.fx.subs}:{} )}))};

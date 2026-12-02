@@ -38,6 +38,65 @@ function fixture(roles,phase='night') {
 function choose(r,seat,target) { action(r,r.players[seat-1],'choose',{target}); }
 function timeUp(r) { assert(advance(r,r.deadline)); }
 
+test('only confirmed public losses are marked in the village and broadcast news',async()=>{
+  const {publicBoard,isLossNews}=await import('../public/board.js');
+  const roles=['wolf','guard','citizen','citizen','citizen','citizen','citizen'];
+  const r=fixture(roles,'vote');
+  choose(r,1,3);timeUp(r);
+  assert.equal(r.news.at(-1).kind,'execution');
+  choose(r,1,4);timeUp(r);
+  action(r,r.players[0],'claim',{role:'wolf'});
+  const news=publicBoard(view(r,r.players[0])).news;
+  assert(!isLossNews(news[0]));
+  assert.deepEqual(news.filter(isLossNews),[
+    {day:2,text:'人狼の襲撃で死亡：参加者4',kind:'nightLoss'},
+    {day:1,text:'参加者3 が処刑されました。',kind:'execution'},
+  ]);
+  const safe=fixture(roles,'vote');
+  safe.players[2].fx.holy=true;
+  choose(safe,1,3);timeUp(safe);
+  choose(safe,1,4);action(safe,safe.players[1],'power',{ability:'guard',ids:[4]});timeUp(safe);
+  assert(safe.news.some(e=>e.text.includes('処刑を生き延び')));
+  assert(safe.news.some(e=>e.text==='昨夜の犠牲者はいませんでした。'));
+  assert(!safe.news.some(isLossNews));
+});
+
+test('faction text follows whisper roles and individual lover pairs throughout a round',()=>{
+  const r=fixture(['fox','ささやく背教者','子狐','背徳者','ゾンビ','囁くゾンビ博士','ゾンビマニア','悪女','wolf','citizen','テレパシスト']);
+  const [fox,whisper,child,devotee,zombie,doctor,fan,seducer,wolf,decoy,tele]=r.players;
+  seducer.fx.partners=[wolf.id];wolf.fx.partners=[seducer.id];decoy.fx.fakeLover=seducer.id;
+  tele.fx.telepathy=fox.id;r.voiceEnabled=false;
+  const rooms=p=>view(r,p).factionChats;
+  for(const phase of ['opening','appeal','day','vote','defense','night','judgment']){
+    r.phase=phase;
+    assert.deepEqual(rooms(fox),[{id:'foxes',members:[fox.id,whisper.id]}]);
+    assert.deepEqual(rooms(zombie),[{id:'zombies',members:[zombie.id,doctor.id]}]);
+    assert.equal(rooms(seducer).length,2);
+    for(const lover of [wolf,decoy]){
+      assert.deepEqual(rooms(lover)[0].members,[seducer.id,lover.id]);
+      assert(canHear(r,lover,seducer,'lovers'));assert(canHear(r,seducer,lover,'lovers'));
+    }
+    assert(!canHear(r,wolf,decoy,'lovers'));assert(!canHear(r,seducer,wolf,'pack'));
+    assert.deepEqual(view(r,wolf).pack,[wolf.id]);
+    for(const p of [child,devotee,fan,tele])assert.deepEqual(rooms(p),[]);
+    for(const a of r.players)for(const b of r.players)for(const medium of ['foxes','zombies','lovers']){
+      const shared=rooms(a).some(room=>room.id.split('-')[0]===medium && room.members.includes(b.id));
+      assert.equal(canHear(r,a,b,medium),a!==b && shared);
+    }
+  }
+  whisper.fx.subs.push('酔っぱらい');assert.deepEqual(rooms(whisper),[]);assert(!canHear(r,fox,whisper,'foxes'));
+  whisper.fx.sober=true;whisper.connected=false;assert(!canHear(r,fox,whisper,'foxes'));
+  whisper.connected=true;assert(canHear(r,fox,whisper,'foxes'));
+  whisper.alive=false;assert.deepEqual(rooms(whisper),[]);assert.deepEqual(rooms(fox)[0].members,[fox.id]);
+  whisper.alive=true;assert(canHear(r,fox,whisper,'foxes'));
+  whisper.role='citizen';assert.deepEqual(rooms(whisper),[]);assert(!canHear(r,fox,whisper,'foxes'));
+  decoy.left=true;assert.deepEqual(rooms(decoy),[]);assert(!canHear(r,seducer,decoy,'lovers'));
+  for(const phase of ['ended','lobby']){
+    r.phase=phase;assert(r.players.every(p=>!rooms(p).length));
+    assert(!canHear(r,zombie,doctor,'zombies'));assert(!canHear(r,wolf,seducer,'lovers'));
+  }
+});
+
 test('a lobby voice choice applies to every seat through the recap and rematch while text keeps its normal audiences',()=>{
   const r=standardRoom(7), [host,mate,tele,ghost,other]=r.players;
   assert.equal(view(r,mate).voiceEnabled,true);

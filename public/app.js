@@ -2,12 +2,12 @@ import { roles, presets, lineup, roleCounts, roleGroups, baseRoles, overlays, se
 import { Voice } from './audio.js';
 import { CUE_LIST, SoundEffects, sceneCue } from './sfx.js';
 import { drawVillage, paintHeroScene, sceneMood } from './village.js';
-import { CHAT_VERSION, PACK_CHAT_VERSION, newEndpoint, newSecret, safetyNumber, signChallenge } from './secure.js';
+import { CHAT_VERSION, newEndpoint, newSecret, safetyNumber, signChallenge } from './secure.js';
 import { createSeat, readSeat, forgetSeat } from './seat.js';
-import { PrivateCall, audienceChanged } from './private-call.js';
+import { PrivateCall, audienceChanged, privateRooms, roomVersion } from './private-call.js';
 import { bindPushToTalk } from './push-to-talk.js';
 import { LocalCaptions } from './captions.js';
-import { plannedCounts, publicBoard, speakingOrder } from './board.js';
+import { isLossNews, plannedCounts, publicBoard, speakingOrder, villageNewsRow } from './board.js';
 import { needsRoleChoice, roleGuide } from './role-guide.js';
 
 const $ = id => document.getElementById(id);
@@ -62,10 +62,11 @@ function load(key) { try { return sessionStorage.getItem(key); } catch { return 
 function save(key, value) { try { if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key); } catch {} }
 
 let mode = invite ? 'join' : 'create', state = null, socket = null, session = null;
-let activeTab = 'all', unreadChat = false, lastChatCount = 0;
+let activeTab = 'all', selectedChat = 'main';
+const unreadChats = new Set(), roomChats = new Map();
 let connected = false, micBusy = false, reconnectTimer, retry = 0, toastTimer;
 let restoreCaptions = false;
-let refreshTimer, packMessages = [], selectedCoDay = null;
+let refreshTimer, selectedCoDay = null;
 let seat, roomSecret, call, pendingChannel, captureVersion = 0;
 let pendingVoice = null;
 let audienceVersion = 0, captionVersion = 0, localChat = [], moderationKey = '';
@@ -118,6 +119,7 @@ for (const [id, label, symbol] of TABS) {
   tab.setAttribute('role', 'tab');
   tab.setAttribute('aria-controls', 'view-' + id);
   const dot = node('span', undefined, 'tab-dot');
+  if (id === 'chat') dot.append(node('span', '未読あり', 'sr'));
   dot.hidden = true;
   tabDots.set(id, dot);
   tab.append(svgIcon(symbol), node('span', label), dot);
@@ -136,7 +138,10 @@ $('tabs').onkeydown = e => {
   nav(TABS[index][0], true);
 };
 document.querySelectorAll('[data-open]').forEach(btn => {
-  btn.onclick = () => nav(btn.dataset.open, true);
+  btn.onclick = () => {
+    if (btn.dataset.open === 'chat') selectChat(btn.id === 'openPrivateChat' ? privateRooms(state)[0]?.id : 'main');
+    nav(btn.dataset.open, true);
+  };
 });
 
 function paintVisibleScenes() {
@@ -163,7 +168,7 @@ function updateTabDots() {
   const hasRequests = !!(state.joinRequests?.length);
   const myTurn = ['appeal', 'defense'].includes(state.phase) && state.appealQueue[0] === state.me;
   tabDots.get('stage').hidden = activeTab === 'stage' || !(hasRequests || needsRoleChoice(state) || myTurn);
-  tabDots.get('chat').hidden = activeTab === 'chat' || !unreadChat;
+  tabDots.get('chat').hidden = !unreadChats.size;
   tabDots.get('all').hidden = true;
   tabDots.get('voice').hidden = true;
   tabDots.get('co').hidden = true;
@@ -173,15 +178,18 @@ function nav(id, focus = false) {
   if (!TABS.some(([key]) => key === id)) return;
   if (activeTab === 'voice' && activeTab !== id) releaseMic();
   activeTab = id;
+  $('mastTitle').textContent = ({all:'村の全体', stage:'村の進行', voice:'通話席', chat:'チャット', co:'CO表'})[id];
   for (const [key] of TABS) {
     const selected = key === id, tab = $('tab-' + key);
     tab.setAttribute('aria-selected', String(selected));
     tab.tabIndex = selected ? 0 : -1;
     $('view-' + key).hidden = !selected;
   }
-  if (id === 'chat') {
-    unreadChat = false;
-    $('chatFeed').scrollTop = $('chatFeed').scrollHeight;
+  if (id === 'chat' && state) {
+    unreadChats.delete(selectedChat);
+    drawChatPicker();
+    const feed = selectedChat === 'main' ? $('chatFeed') : $('privateFeed');
+    feed.scrollTop = feed.scrollHeight;
   }
   updateTabDots();
   if (focus) $('tab-' + id).focus();
@@ -330,15 +338,16 @@ function clearSound() {
 
 function exitRoom(eraseKey = true) {
   clearTimeout(refreshTimer); restoreCaptions = false;
-  packMessages = []; selectedCoDay = null;
-  $('packText').value = '';
+  clearPrivateChats(); selectedCoDay = null;
+  closeBallotReference(); ballotRound = ''; draftTarget = sendingTarget = null;
+  delete $('coRows').dataset.key;
   if (session) save(broadcastKey(session.code), null);
   boardSnapshot = null; boardKey = ''; plannedKey = '';
   publishBoard(); broadcast?.close(); broadcast = null;
   $('previewSize').value = '';
   $('lineupExamples').open = false;
   audienceVersion++; captionVersion++; captions.disable(); localChat = []; moderationKey = '';
-  unreadChat = false; lastChatCount = 0;
+  unreadChats.clear();
   releaseMic();
   showWaiting(false);
   pendingLineup = null;
@@ -369,7 +378,7 @@ function exitRoom(eraseKey = true) {
   $('reportList').replaceChildren();
   $('voteRounds').replaceChildren(); delete $('voteRounds').dataset.key;
   $('recapDays').replaceChildren(); delete $('recapDays').dataset.key;
-  feedKey = ''; powerKey = '';
+  feedKey = ''; regularScope = null; newestMessage = ''; powerKey = '';
   nav('all');
 }
 
@@ -426,9 +435,8 @@ function connect(first) {
     } else if (msg.type === 'state') {
       clearTimeout(refreshTimer);
       const previous = state;
-      if (!msg.state.pack?.length || previous?.code !== msg.state.code) {
-        packMessages = []; $('packText').value = '';
-      }
+      if (previous?.code !== msg.state.code || previous?.me !== msg.state.me) clearPrivateChats();
+      syncPrivateChats(msg.state);
       if (pendingChannel && (msg.state.turn !== pendingChannel.turn || msg.state.chatChannel === pendingChannel.channel)) pendingChannel = null;
       if (msg.state.voiceEnabled === pendingVoice || msg.state.host !== msg.state.me || msg.state.phase !== 'lobby') pendingVoice = null;
       if (audienceChanged(previous, msg.state)) {
@@ -440,10 +448,13 @@ function connect(first) {
       if (previous && scopeOf(previous) !== scopeOf(msg.state)) {
         $('sayText').value = '';
         localChat = localChat.filter(m => m.scope === 'day' && msg.state.phase !== 'lobby');
-        lastChatCount = 0;
+        unreadChats.delete('main');
       }
       if (msg.state.phase === 'lobby' && previous?.phase !== 'lobby') {
         selectedCoDay = null;
+        $('coFilter').value = 'all';
+        $('coUnclaimed').open = false;
+        $('claimForm').closest('details').open = false;
         $('claimRole').value = '';
         $('reportForm').reset();
         $('reportTarget').value = '';
@@ -455,6 +466,7 @@ function connect(first) {
       if (cue) sfx.play(cue);
       render();
     } else if (msg.type === 'error') {
+      if (msg.command === 'choose' && sendingTarget !== null) { sendingTarget = null; drawBallot(); }
       if (pendingChannel && msg.command === 'talkChannel') { pendingChannel = null; renderVoice(); drawChat(); }
       if (msg.command === 'roomVoice') { pendingVoice = null; drawAction(); }
       if (pendingLineup) { pendingLineup = null; updateLineupEditor(); }
@@ -473,6 +485,7 @@ function connect(first) {
     clearTimeout(refreshTimer);
     pendingLineup = null;
     pendingChannel = null; pendingVoice = null;
+    clearPrivateChats();
     audienceVersion++; captions.discard(); localChat = localChat.filter(m => m.scope === 'day');
     connected = false; boardKey = ''; publishBoard(); releaseMic(); voice.disable(); clearSound(); call?.close();
     if (e.code === 4001) { exitRoom(false); notice('別の画面で村に復帰しました。'); return; }
@@ -684,6 +697,21 @@ function compareLineups() {
 }
 $('previewSize').onchange = compareLineups;
 
+function bindGuide(control, id, source = 'public') {
+  control.type = 'button';
+  control.setAttribute('aria-haspopup', 'dialog');
+  control.setAttribute('aria-controls', 'roleGuideDialog');
+  control.onclick = () => openRoleGuide(id, source);
+}
+function lineupEntry(id, count) {
+  const control = node('button', undefined, 'lineup-entry');
+  bindGuide(control, id);
+  const name = node('span', roles[id][0], 'lineup-role');
+  if (overlays.has(id)) name.append(node('small', 'サブ役職'));
+  control.append(name, node('span', '×'+count, 'lineup-count'), svgIcon('chevron'));
+  return control;
+}
+
 function drawLineup() {
   const lobby = state.phase === 'lobby';
   $('lineupCard').hidden = false;
@@ -709,28 +737,17 @@ function drawLineup() {
     ? '本役職 ' + seatsIn(counts) + '人分 ／ 現在の参加者 ' + state.players.length + '人'
     : '全役職 0人 ／ 現在の参加者 ' + state.players.length + '人';
   $('plannedSeats').textContent = summary;
-  $('miniLineupSummary').textContent = summary;
-  const chips = Object.entries(counts)
-    .filter(([, n]) => n > 0)
-    .map(([id, n]) => node('span', (overlays.has(id) ? 'サブ・' : '') + roles[id][0] + ' ×' + n, 'chip'));
-  $('miniLineupChips').replaceChildren(...chips);
-
-  const groups = [];
-  for (const [name, ids] of Object.entries(roleGroups)) {
+  $('miniLineupSummary').textContent = summary + '。役職名を押すと説明が開きます。';
+  const chips = Object.entries(counts).filter(([, count]) => count > 0);
+  $('miniLineupChips').replaceChildren(...chips.map(([id, count]) => lineupEntry(id, count)));
+  $('plannedRoles').replaceChildren(...Object.entries(roleGroups).flatMap(([name, ids]) => {
     const selected = ids.filter(id => counts[id] > 0);
-    if (!selected.length) continue;
-    const group = node('section'), rows = node('ul');
-    group.append(node('h3', name), rows);
-    for (const id of selected) {
-      const row = node('li'), details = node('details'), summaryEl = node('summary');
-      summaryEl.append(node('b', roles[id][0] + (overlays.has(id) ? '（サブ）' : '')), node('span', ' ×' + counts[id]));
-      details.append(summaryEl, node('p', roles[id][1]));
-      row.append(details);
-      rows.append(row);
-    }
-    groups.push(group);
-  }
-  $('plannedRoles').replaceChildren(...groups);
+    if (!selected.length) return [];
+    const group = node('section'), list = node('div', undefined, 'lineup-entries');
+    list.append(...selected.map(id => lineupEntry(id, counts[id])));
+    group.append(node('h3', name), list);
+    return [group];
+  }));
   compareLineups();
 }
 
@@ -898,10 +915,14 @@ function drawAction() {
       if (state.chatChannel === 'afterlife') desc.textContent = '夜明けまで「あの世チャット」で脱落した人同士で話せます。';
       else if (state.channel === 'afterlife') desc.textContent = '夜明けまで脱落した人同士でボイス通話できます。';
     }
+  } else if (state.phase === 'vote') {
+    const canAct = state.targets.length || state.powers?.length;
+    title.textContent = canAct ? (state.runoff ? '決選投票の時間です' : '投票の時間です') : '投票を見守る';
+    desc.textContent = state.targets.length ? '候補を選び、名前を確認して投票してください。全員の行動がそろうと開票します。'
+      : canAct ? '役職の行動を選んでください。' : '開票すると村に結果が届きます。';
   } else if (state.targets.length) {
-    const vote = state.phase === 'vote';
-    title.textContent = vote ? (state.runoff ? '決選投票' : '投票する') : ({ wolf: '襲撃する', seer: '占う', guard: '護衛する' })[state.role];
-    desc.textContent = vote ? '最多票の人が処刑されます。自分以外の一人を選んでください。' : '今夜の対象を一人選んでください。';
+    title.textContent = ({ wolf: '襲撃する', seer: '占う', guard: '護衛する' })[state.role];
+    desc.textContent = '今夜の対象を一人選んでください。';
     const group = node('div', undefined, 'btns');
     for (const p of state.players.filter(p => state.targets.includes(p.id))) {
       const el = button(p.name, () => send('choose', { target: p.id }), 'secondary');
@@ -915,6 +936,86 @@ function drawAction() {
     desc.textContent = state.phase === 'night' ? '夜が明けると、村に結果が届きます。' : '投票が終わると結果が表示されます。';
   }
 }
+
+// Keep the tentative choice separate from the server's accepted ballot.
+let ballotRound = '', ballotAnnounced = false, draftTarget = null, sendingTarget = null;
+
+function closeBallotReference() {
+  const dialog = $('ballotCoDialog');
+  if (!dialog.open) return;
+  if ($('roleGuideDialog').open) $('roleGuideDialog').close();
+  dialog.close();
+}
+
+function drawBallot() {
+  const eligible = state.phase === 'vote' && (state.targets.length > 0 || state.powers?.length > 0);
+  const round = eligible ? [state.code, state.me, state.turn, state.runoff].join('/') : '';
+  if (round !== ballotRound) {
+    closeBallotReference();
+    ballotRound = round;
+    ballotAnnounced = false;
+    draftTarget = sendingTarget = null;
+  }
+  $('ballotArea').hidden = !eligible;
+  if (!eligible) return;
+
+  const targets = state.targets;
+  if (!connected || sendingTarget === state.choice || !targets.includes(sendingTarget)) sendingTarget = null;
+  if (!targets.includes(draftTarget) || draftTarget === state.choice) draftTarget = null;
+  const selected = draftTarget ?? state.choice;
+  const choices = $('ballotChoices');
+  const candidates = state.players.filter(p => targets.includes(p.id));
+  const key = JSON.stringify([round, candidates.map(p => [p.id, p.name])]);
+  if (choices.dataset.key !== key) {
+    choices.dataset.key = key;
+    choices.replaceChildren(...candidates.map(player => {
+      const label = node('label'), radio = node('input');
+      radio.type = 'radio';
+      radio.name = 'ballot-target';
+      radio.value = String(player.id);
+      radio.onchange = () => { draftTarget = player.id; drawBallot(); };
+      label.append(radio, node('span', player.name));
+      return label;
+    }));
+  }
+  for (const radio of choices.querySelectorAll('input')) radio.checked = Number(radio.value) === selected;
+  $('ballotFields').hidden = !targets.length;
+  $('ballotFields').disabled = !connected || sendingTarget !== null;
+  const confirm = $('confirmBallot');
+  confirm.hidden = !targets.length;
+  confirm.disabled = !connected || sendingTarget !== null || !targets.includes(selected) || selected === state.choice;
+  confirm.textContent = sendingTarget !== null ? '送信中…' : selected === state.choice && selected != null
+    ? seatName(selected)+'さんに投票済み' : selected != null ? seatName(selected)+'さんに投票' : '投票先を選んでください';
+  const replacement = state.powers?.find(power => power.slot === 'main' && state.selected?.some(move => move.id === power.id));
+  const status = state.choice != null ? seatName(state.choice)+'さんに投票済み。開票前なら変更できます。'
+    : replacement ? '投票の代わりに「'+replacement.label+'」を受け付けました。'
+    : targets.length ? 'まだ投票していません。' : '';
+  if ($('ballotStatus').textContent !== status) $('ballotStatus').textContent = status;
+  if ($('ballotCoDialog').open) drawBallotReference();
+  if (connected && !ballotAnnounced) {
+    ballotAnnounced = true;
+    for (const dialog of document.querySelectorAll('dialog[open]:not(#leaveDialog)')) dialog.close();
+    nav('stage');
+    $('actionTitle').focus({preventScroll:true});
+  }
+}
+
+$('confirmBallot').onclick = () => {
+  if (!connected || state.phase !== 'vote' || sendingTarget !== null || !state.targets.includes(draftTarget)) return;
+  sendingTarget = draftTarget;
+  drawBallot();
+  send('choose', {target:draftTarget});
+};
+$('openBallotCo').onclick = () => {
+  const select = $('ballotCoDay');
+  select.replaceChildren(...Array.from({length:state.day}, (_,i) => option((state.day-i)+'日目', state.day-i)));
+  select.disabled = select.length < 2;
+  drawBallotReference();
+  $('ballotCoDialog').showModal();
+  $('ballotCoDialog').scrollTop = 0;
+};
+$('ballotCoDay').onchange = drawBallotReference;
+$('closeBallotCo').onclick = closeBallotReference;
 
 let powerKey = '';
 function drawPowers() {
@@ -978,28 +1079,30 @@ function scopeOf(s) {
 function addLocalChat(id, kind, text, onlyMe = false) {
   const speaker = playerById(id);
   if (!speaker) return;
-  if (kind === 'pack') {
-    if (!state.pack?.includes(id)) return;
-    packMessages.push({from:id, name:speaker.name, kind, text, onlyMe, time:Date.now(), day:state.day});
-    if (packMessages.length > 100) packMessages.shift();
-    if (id !== state.me && activeTab !== 'chat') { unreadChat = true; updateTabDots(); }
-    drawPack(); return;
+  if (kind !== 'typed' && kind !== 'caption') {
+    const room = privateRooms(state).find(r => r.id === kind && r.members.includes(id));
+    const thread = roomChats.get(kind);
+    if (!room || !thread || !connected) return;
+    thread.messages.push({from:id, name:speaker.name, kind, text, onlyMe, time:Date.now(), day:state.day});
+    if (thread.messages.length > 100) thread.messages.shift();
+    if (id !== state.me && (activeTab !== 'chat' || selectedChat !== kind)) unreadChats.add(kind);
+    drawChatPicker(); updateTabDots(); return;
   }
   localChat.push({ from: id, name: speaker.name, kind, text, onlyMe, scope: scopeOf(state), time: Date.now(), day: state.day });
   if (localChat.length > 100) localChat.shift();
   drawChat();
 }
-async function sealedChat(kind, text, valid, pack = false) {
+async function sealedChat(kind, text, valid, roomId = null) {
   const ws = socket, version = audienceVersion;
-  const wireVersion = pack ? PACK_CHAT_VERSION : CHAT_VERSION;
-  const current = () => connected && ws === socket && ws?.readyState === WebSocket.OPEN && version === audienceVersion && (pack || !pendingChannel) && valid();
-  if (!current() || !(pack ? state.pack?.length : state.chatChannel) || (kind === 'caption' && state.channel !== state.chatChannel)) return false;
-  const displayKind = pack ? 'pack' : kind;
-  if (!call.hasChatListeners(wireVersion)) { addLocalChat(state.me, displayKind, text, true); return true; }
+  const wireVersion = roomId ? roomVersion(roomId) : CHAT_VERSION;
+  const current = () => connected && ws === socket && ws?.readyState === WebSocket.OPEN && version === audienceVersion && (roomId || !pendingChannel) && valid();
+  if (!current() || !(roomId ? roomChats.has(roomId) : state.chatChannel) || (kind === 'caption' && state.channel !== state.chatChannel)) return false;
+  const displayKind = roomId || kind;
+  if (!call.hasChatListeners(wireVersion, roomId)) { addLocalChat(state.me, displayKind, text, true); return true; }
   const sent = await call.sendChat(kind, text, current, wire => {
     if (ws.bufferedAmount > 65536) return false;
     ws.send(wire); return true;
-  }, wireVersion).catch(() => false);
+  }, wireVersion, roomId).catch(() => false);
   if (sent && current()) addLocalChat(state.me, displayKind, text);
   else if (current()) notice('送信できませんでした。相手の接続と鍵の確認状況を確認してください。');
   return sent;
@@ -1007,41 +1110,126 @@ async function sealedChat(kind, text, valid, pack = false) {
 $('sayForm').onsubmit = async e => {
   e.preventDefault();
   const field = $('sayText'), text = field.value.trim();
-  if (!connected || !state.chatChannel || pendingChannel || !text) return;
+  if (selectedChat !== 'main' || !connected || !state.chatChannel || pendingChannel || !text) return;
   if (['day', 'appeal', 'defense'].includes(state.phase)) { send('say', { text }); field.value = ''; }
   else if (await sealedChat('typed', text, () => true) && field.value.trim() === text) field.value = '';
 };
-$('packForm').onsubmit = async e => {
+$('privateForm').onsubmit = async e => {
   e.preventDefault();
-  const field = $('packText'), text = field.value.trim();
-  if (text && await sealedChat('typed', text, () => true, true) && field.value.trim() === text) field.value = '';
+  const roomId = selectedChat, thread = roomChats.get(roomId);
+  const field = $('privateText'), text = field.value.trim();
+  if (!thread || !text) return;
+  const audience = thread.audience;
+  const valid = () => selectedChat === roomId && roomChats.get(roomId) === thread && thread.audience === audience;
+  if (await sealedChat('typed', text, valid, roomId) && valid() && field.value.trim() === text) {
+    field.value = thread.draft = '';
+  }
+};
+$('privateText').oninput = e => {
+  const thread = roomChats.get(selectedChat);
+  if (thread) thread.draft = e.target.value;
 };
 
-function drawPack() {
-  const members = state.pack || [], active = members.length > 0;
-  $('packChatCard').hidden = !active;
-  $('packText').disabled = $('sendPack').disabled = !connected || !active;
-  const names = members.map(id => seatName(id) + (id === state.me ? '（自分）' : '')).join('、');
-  $('packAudience').textContent = active ? 'このチャットの参加者　' + names : '';
-  $('packNames').hidden = $('openPack').hidden = !active;
-  const mates = members.filter(id => id !== state.me).map(seatName);
-  $('packNames').textContent = active ? '生存中の仲間の人狼　' + (mates.join('、') || '自分ひとり') : '';
-  const feed = $('packFeed'), key = JSON.stringify(packMessages);
-  if (feed.dataset.key !== key) {
-    feed.dataset.key = key;
-    feed.replaceChildren(...packMessages.map(messageRow));
-    feed.scrollTop = feed.scrollHeight;
+function clearPrivateChats() {
+  for (const id of roomChats.keys()) unreadChats.delete(id);
+  roomChats.clear();
+  selectedChat = 'main';
+  $('privateText').value = '';
+  $('privateFeed').replaceChildren();
+  delete $('privateFeed').dataset.key;
+}
+
+function syncPrivateChats(next) {
+  const rooms = privateRooms(next);
+  for (const id of roomChats.keys()) {
+    if (rooms.some(room => room.id === id)) continue;
+    roomChats.delete(id);
+    unreadChats.delete(id);
+    if (selectedChat === id) selectedChat = 'main';
+  }
+  for (const room of rooms) {
+    const audience = JSON.stringify(room.members.map(id => {
+      const p = next.players.find(p => p.id === id);
+      return [id, p?.connected, p?.peer?.voice];
+    }));
+    const thread = roomChats.get(room.id);
+    if (!thread) roomChats.set(room.id, {messages:[], draft:'', audience});
+    else if (thread.audience !== audience) {
+      thread.audience = audience;
+      thread.draft = '';
+    }
   }
 }
 
+function privateRoomName(room) {
+  if (room.id.startsWith('lovers-')) return '恋人・' + seatName(room.members.find(id => id !== state.me));
+  return {pack:'人狼',foxes:'妖狐',zombies:'ゾンビ'}[room.id];
+}
+
+function selectChat(id) {
+  selectedChat = roomChats.has(id) ? id : 'main';
+  unreadChats.delete(selectedChat);
+  drawChatPicker();
+  updateTabDots();
+  const feed = selectedChat === 'main' ? $('chatFeed') : $('privateFeed');
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function drawChatPicker() {
+  const rooms = connected ? privateRooms(state) : [];
+  const privateRoom = rooms.find(room => room.id === selectedChat);
+  const picker = $('chatPicker');
+  picker.hidden = !rooms.length;
+  const night = ['opening','night'].includes(state.phase);
+  const options = [['main', night ? '夜の会話' : '村全体'], ...rooms.map(r => [r.id, privateRoomName(r)])];
+  const key = JSON.stringify(options);
+  if (picker.dataset.key !== key) {
+    picker.dataset.key = key;
+    picker.replaceChildren(...options.map(([id, name]) => {
+      const btn = button(name, () => selectChat(id));
+      btn.dataset.room = id;
+      btn.prepend(svgIcon(id === 'main' ? 'chat' : 'lock'));
+      btn.setAttribute('aria-controls', id === 'main' ? 'chatCard' : 'privateChatCard');
+      btn.append(node('small', '未読'));
+      return btn;
+    }));
+  }
+  for (const btn of picker.children) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.room === selectedChat));
+    btn.lastElementChild.hidden = !unreadChats.has(btn.dataset.room);
+  }
+  $('chatCard').hidden = !!privateRoom;
+  $('privateChatCard').hidden = !privateRoom;
+  $('privateText').disabled = $('sendPrivate').disabled = !privateRoom;
+  const thread = roomChats.get(selectedChat);
+  const draft = thread?.draft || '';
+  if ($('privateText').value !== draft) $('privateText').value = draft;
+  const title = privateRoom ? (privateRoom.id.startsWith('lovers-') ? '恋人' : privateRoomName(privateRoom)) + '専用チャット' : '';
+  $('privateHeading').replaceChildren(svgIcon('lock'), document.createTextNode(title));
+  $('privateLabel').textContent = title + 'へのメッセージ';
+  $('privateText').placeholder = privateRoom ? privateRoomName(privateRoom) + 'にメッセージ' : '';
+  $('audienceSummary').textContent = privateRoom ? '参加者を見る（' + privateRoom.members.length + '人）' : '';
+  $('privateAudience').textContent = privateRoom ? '送信先　' + privateRoom.members.map(id =>
+    seatName(id) + (id === state.me ? '（自分）' : !playerById(id)?.connected ? '（離席中）' : '')).join('、') : '';
+  const feed = $('privateFeed'), messages = thread?.messages || [];
+  const feedKey = JSON.stringify([selectedChat, messages]);
+  if (feed.dataset.key !== feedKey) {
+    const atBottom = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 16;
+    feed.dataset.key = feedKey;
+    feed.replaceChildren(...messages.map(messageRow));
+    if (atBottom) feed.scrollTop = feed.scrollHeight;
+  }
+  $('privateEmpty').hidden = !!messages.length;
+}
+
 const formatTime = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit' });
-let feedKey = '';
+let feedKey = '', regularScope = null, newestMessage = '';
 function messageRow(m) {
   const sender = (m.from ? playerById(m.from) : null) || state.players.find(p => p.name === m.name);
-  const row = node('div', undefined, 'message');
+  const row = node('div', undefined, sender?.id === state.me ? 'message mine' : 'message');
   const body = node('div', undefined, 'msg-body');
   const meta = node('div', undefined, 'meta');
-  const detail = [m.day ? m.day + '日目' : '', formatTime.format(m.time), m.kind === 'caption' ? '音声から' : '手入力', m.onlyMe ? '自分のみ' : ''].filter(Boolean).join(' · ');
+  const detail = [m.day ? m.day + '日目' : '', formatTime.format(m.time), m.kind === 'caption' ? '文字起こし' : '', m.onlyMe ? '自分のみ' : ''].filter(Boolean).join(' · ');
   meta.append(node('b', m.name), node('small', detail));
   body.append(meta, node('p', m.text));
   row.append(makeAvatar(m.name, sender?.id ?? 1), body);
@@ -1058,11 +1246,13 @@ function drawChat() {
   const key = JSON.stringify([scope, privateChannel && !state.chatChannel, messages]);
   const feed = $('chatFeed');
   if (key !== feedKey) {
-    if (feedKey && messages.length > lastChatCount && activeTab !== 'chat') {
-      unreadChat = true;
+    const last = messages.at(-1), latest = JSON.stringify(last);
+    if (regularScope === scope && last && last.from !== state.me && latest !== newestMessage && (activeTab !== 'chat' || selectedChat !== 'main')) {
+      unreadChats.add('main');
+      drawChatPicker();
       updateTabDots();
     }
-    lastChatCount = messages.length;
+    regularScope = scope; newestMessage = latest;
     feedKey = key;
     const atBottom = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 16;
     feed.replaceChildren(...messages.map(messageRow));
@@ -1104,6 +1294,13 @@ $('coDay').onchange = () => {
   selectedCoDay = day === state.day ? null : day;
   drawClaims();
 };
+$('coFilter').onchange = () => drawClaims();
+for (const control of document.querySelectorAll('[data-filter]')) {
+  control.onclick = () => { $('coFilter').value = control.dataset.filter; drawClaims(); };
+}
+const wideReports = window.matchMedia?.('(min-width:1050px)');
+$('reportArchive').open = !!wideReports?.matches;
+wideReports?.addEventListener('change', event => { $('reportArchive').open = event.matches; });
 $('claimRole').onchange = () => { if (state) drawClaims(); };
 $('claimForm').onsubmit = e => {
   e.preventDefault();
@@ -1117,6 +1314,155 @@ $('reportForm').onsubmit = e => {
 
 const seatName = id => playerById(id)?.name || '';
 
+function publicReport(report) {
+  const line = node('div', undefined, 'co-report-line');
+  const white = report.result === 'white';
+  line.append(
+    node('small', report.kind === 'seer' ? '占い' : '霊能', 'report-type'),
+    node('b', seatName(report.target)),
+    node('span', white ? '白' : '黒', white ? 'verdict light' : 'verdict dark')
+  );
+  return line;
+}
+
+function claimantRow(player, reports, votes) {
+  const item = node('li', undefined, 'claimant');
+  const person = node('div', undefined, 'record-person');
+  const name = node('div', undefined, 'record-name');
+  name.append(node('b', player.name));
+  if (player.id === state.me) name.append(node('small', '自分'));
+  if (!player.alive) name.append(node('small', '脱落'));
+  person.append(makeAvatar(player.name, player.id), name);
+  item.append(person);
+
+  const history = reports.filter(report => report.from === player.id);
+  if (history.length) item.append(publicReport(history.at(-1)));
+  if (history.length > 1) {
+    const earlier = node('details', undefined, 'earlier-co-results');
+    earlier.append(node('summary', 'この日のほかの報告（' + (history.length - 1) + '件）'));
+    for (const report of history.slice(0, -1).reverse()) earlier.append(publicReport(report));
+    item.append(earlier);
+  }
+  for (const round of votes) {
+    const row = round.rows.find(vote => vote.voter === player.id);
+    if (!row) continue;
+    const ballot = node('p', undefined, 'public-ballot');
+    ballot.append(node('small', round.runoff ? '決選投票' : '投票先'), row.target === null ? '投票なし' : '→ ' + seatName(row.target));
+    if (row.voided) ballot.append('（無効）');
+    item.append(ballot);
+  }
+  return item;
+}
+
+function rolePanel(id, capacity, claimants, reports, votes) {
+  const panel = node('section', undefined, 'co-role-panel');
+  panel.dataset.role = id;
+  panel.classList.toggle('no-claims', !claimants.length);
+  panel.classList.toggle('over-capacity', claimants.length > capacity);
+  const head = node('div', undefined, 'co-role-head'), title = node('h3');
+  const name = roles[id][0];
+  const control = node('button', undefined, 'co-guide-link');
+  bindGuide(control, id);
+  control.append(node('span', name), svgIcon('help'));
+  title.append(control);
+  head.append(title,
+    node('small', (overlays.has(id) ? 'サブ配役 ' : '配役 ') + capacity + '人', 'role-capacity'),
+    node('span', claimants.length ? 'CO ' + claimants.length + '人' : 'COなし', 'co-number')
+  );
+  panel.append(head);
+  if (claimants.length) {
+    const list = node('ul', undefined, 'claimants');
+    list.setAttribute('aria-label', name + 'をCOした人');
+    list.append(...claimants.map(player => claimantRow(player, reports, votes)));
+    panel.append(list);
+  }
+  return panel;
+}
+
+function publicCoSnapshot(day) {
+  const entries = Object.entries(plannedCounts(state)).filter(([, count]) => count > 0);
+  const groups = new Map(entries.map(([id]) => [id, []]));
+  const reports = (state.reports || []).filter(report => report.day === day);
+  const votes = state.moderation.showVotes === false ? [] : (state.votes || []).filter(round => round.day === day);
+  const reportOnly = [], unclaimed = [];
+  for (const player of state.players) {
+    const declared = player.claims?.findLast(claim => claim.day <= day)?.role;
+    if (groups.has(declared)) groups.get(declared).push(player);
+    else if (reports.some(report => report.from === player.id)) reportOnly.push(player);
+    else unclaimed.push(player);
+  }
+  const occupied = entries.filter(([id]) => groups.get(id).length);
+  const vacant = entries.filter(([id]) => !groups.get(id).length);
+  return {occupied, vacant, groups, reports, votes, reportOnly, unclaimed};
+}
+
+function publicCoKey(day) {
+  // Only public seat data and opened votes can affect a CO board.
+  return JSON.stringify([state.code, state.me, state.day, day, plannedCounts(state), state.moderation.showVotes,
+    state.players.map(p => [p.id, p.name, p.alive, p.claims]), state.reports, state.moderation.showVotes === false ? [] : state.votes]);
+}
+
+function renderRolePanels(container, model, onlyClaims) {
+  const entries = onlyClaims ? model.occupied : [...model.occupied, ...model.vacant];
+  container.replaceChildren(...entries.map(([id, count]) =>
+    rolePanel(id, count, model.groups.get(id), model.reports, model.votes)));
+}
+
+function drawRoleBoard(day) {
+  const onlyClaims = $('coFilter').value === 'claims';
+  const key = publicCoKey(day) + '/' + onlyClaims;
+  if ($('coRows').dataset.key === key) return;
+  $('coRows').dataset.key = key;
+  const model = publicCoSnapshot(day);
+  const current = day === state.day ? model : publicCoSnapshot(state.day);
+  $('miniClaims').replaceChildren(...current.occupied.map(([id, count]) => {
+    const row = node('li'), label = node('span', undefined, 'mini-claim-role');
+    label.append(node('b', roles[id][0]), node('small', '配役 '+count+'人'));
+    row.append(label, node('span', current.groups.get(id).map(p => p.name).join('・'), 'mini-claim-names'));
+    return row;
+  }));
+  $('miniClaimsEmpty').hidden = current.occupied.length > 0;
+  const total = model.occupied.length + model.vacant.length;
+  for (const control of document.querySelectorAll('[data-filter]')) {
+    control.setAttribute('aria-pressed', String(control.dataset.filter === $('coFilter').value));
+    control.querySelector('.counter').textContent = control.dataset.filter === 'all' ? total : model.occupied.length;
+  }
+  renderRolePanels($('coRows'), model, onlyClaims);
+  $('coEmpty').hidden = $('coRows').childElementCount > 0;
+  $('coEmpty').textContent = onlyClaims ? 'この日までにCOした人はいません。' : 'この村の配役はまだ決まっていません。';
+  const claimed = state.players.length - model.unclaimed.length - model.reportOnly.length;
+  $('claimSummary').hidden = false;
+  $('claimSummary').textContent = 'COした人　'+claimed+' / '+state.players.length+'人';
+  $('coReportOnly').hidden = !model.reportOnly.length;
+  $('coReportOnlyList').replaceChildren(...model.reportOnly.map(p => claimantRow(p, model.reports, model.votes)));
+  $('coUnclaimed').hidden = onlyClaims || !model.unclaimed.length;
+  $('coUnclaimedTitle').textContent = 'CO・報告のない参加者（'+model.unclaimed.length+'人）';
+  $('coUnclaimedList').replaceChildren(...model.unclaimed.map(p => claimantRow(p, [], model.votes)));
+  $('votePending').hidden = !day || state.moderation.showVotes === false || model.votes.length > 0;
+}
+
+function drawBallotReference() {
+  const day = Number($('ballotCoDay').value);
+  const container = $('ballotCoRows'), key = publicCoKey(day);
+  if (key === container.dataset.key) return;
+  container.dataset.key = key;
+  const model = publicCoSnapshot(day);
+  renderRolePanels(container, model, false);
+  const extra = $('ballotOtherReports');
+  extra.replaceChildren();
+  if (model.reportOnly.length) {
+    const list = node('ul', undefined, 'claimants');
+    list.append(...model.reportOnly.map(p => claimantRow(p, model.reports, model.votes)));
+    extra.append(node('h3', '役職未COの報告'), list);
+  }
+  if (model.unclaimed.length) {
+    const details = node('details'), list = node('ul', undefined, 'claimants');
+    list.append(...model.unclaimed.map(p => claimantRow(p, [], model.votes)));
+    details.append(node('summary', 'CO・報告のない参加者（'+model.unclaimed.length+'人）'), list);
+    extra.append(details);
+  }
+}
+
 function drawClaims() {
   drawClaimOptions();
   const day = selectedCoDay ?? state.day;
@@ -1124,61 +1470,22 @@ function drawClaims() {
   if (picker.dataset.days !== String(state.day)) {
     picker.dataset.days = String(state.day);
     const days = Array.from({length:state.day}, (_, i) => state.day - i);
-    picker.replaceChildren(...days.map(d => option(d + '日目', d)));
+    picker.replaceChildren(...(days.length ? days.map(d => option(d + '日目', d)) : [option('開始前', 0)]));
   }
   picker.value = String(day);
   picker.disabled = state.day < 2;
-  const mini = [], rows = [], tallies = new Map();
-  const showVotes = state.moderation.showVotes !== false;
-  $('coVoteHead').hidden = !showVotes;
-  const votes = (state.votes || []).filter(v => v.day === day);
-  for (const p of state.players) {
-    const latest = p.claims?.at(-1);
-    const atDay = p.claims?.filter(e => e.day <= day).at(-1);
-    const role = atDay?.role;
-    if (role) tallies.set(role, (tallies.get(role) || 0) + 1);
-    const label = p.name + (p.id === state.me ? '（自分）' : '') + (!p.alive ? '（脱落）' : '');
-    if (latest?.role) {
-      const li = node('li');
-      li.append(node('span', p.name, 'claim-name'), node('strong', roles[latest.role][0]));
-      mini.push(li);
-    }
-    const tr = node('tr'), th = node('th', label);
-    th.scope = 'row';
-    const claim = node('td', role ? roles[role][0] : '未CO');
-    const report = (state.reports || []).findLast(r => r.day === day && r.from === p.id);
-    if (report) claim.append(node('small', (report.kind === 'seer' ? '占い' : '霊能') + '報告　' +
-      seatName(report.target) + '：' + (report.result === 'white' ? '白' : '黒'), 'co-verdict'));
-    tr.append(th, claim);
-    if (showVotes) {
-      const cell = node('td');
-      for (const v of votes) {
-        const row = v.rows.find(r => r.voter === p.id);
-        if (row) cell.append(node('div', (v.runoff ? '決選 → ' : '→ ') +
-          (row.target === null ? '投票なし' : seatName(row.target)) + (row.voided ? '（無効）' : '')));
-      }
-      if (!cell.childElementCount) cell.textContent = votes.length ? '—' : '未開票';
-      tr.append(cell);
-    }
-    rows.push(tr);
-  }
-  $('miniClaims').replaceChildren(...mini);
-  $('miniClaimsEmpty').hidden = mini.length > 0;
-  $('coRows').replaceChildren(...rows);
-
-  const summaryEl = $('claimSummary');
-  summaryEl.hidden = !tallies.size;
-  summaryEl.replaceChildren(...Array.from(tallies, ([role, count]) => node('span', roles[role][0] + ' ' + count + '人', 'chip')));
+  drawRoleBoard(day);
 
   const me = playerById(state.me);
   const current = me?.claims.at(-1)?.role ?? null;
-  const canClaim = connected && ['day', 'appeal', 'defense'].includes(state.phase) && !!state.chatChannel;
+  const canClaim = day === state.day && connected && ['day', 'appeal', 'defense'].includes(state.phase) && !!state.chatChannel;
   $('claimLabel').textContent = (me ? me.name : 'あなた') + '（あなた）のCO';
   $('claimRole').disabled = !canClaim;
   $('retractClaim').disabled = !canClaim || !current;
   $('claimSubmit').disabled = !canClaim || !$('claimRole').value || current === $('claimRole').value;
   $('coHint').textContent = state.phase === 'lobby'
     ? 'ゲームが始まると昼にCOを宣言できます。'
+    : day !== state.day ? '今日のCOや結果報告をするには、表示する日を今日に戻してください。'
     : canClaim
       ? '同じ日に名乗り直すと、その日のCOが更新されます。'
       : !me?.alive
@@ -1270,11 +1577,9 @@ $('voiceTalkChannel').onchange = e => switchNightChannel(e.target.value);
 
 function guideButton(id, source) {
   const control = node('button', undefined, 'role-help');
-  control.type = 'button';
+  bindGuide(control, id, source);
   control.setAttribute('aria-label', roles[id][0] + 'の説明');
-  control.setAttribute('aria-haspopup', 'dialog');
   control.append(svgIcon('help'));
-  control.onclick = () => openRoleGuide(id, source);
   return control;
 }
 function lessonRows(guide, goalTitle = '勝つには') {
@@ -1409,10 +1714,10 @@ function renderVoice() {
   $('mic').disabled = !connected || !!pendingChannel || !state.channel;
   $('mic').setAttribute('aria-pressed', String(!!voice.stream));
   const playbackOn = !voice.playbackMuted && voice.context?.state === 'running';
-  $('listen').textContent = playbackOn ? '相手の声を消音する' : '相手の声を再生する';
-  const playbackStatus = playbackOn ? '再生オン。相手が話すと、この端末から声が流れます。'
-    : voice.playbackMuted ? '消音中。この端末では相手の声を再生しません。'
-    : '再生待ち。聞くだけで参加するときも、再生をオンにしてください。';
+  $('listen').textContent = playbackOn ? 'オン' : 'オフ';
+  $('listen').setAttribute('aria-checked', String(playbackOn));
+  const playbackStatus = playbackOn || voice.playbackMuted ? '' : '通話相手の声を聞くには、スイッチをオンにしてください。';
+  $('listenStatus').hidden = !playbackStatus;
   if ($('listenStatus').textContent !== playbackStatus) $('listenStatus').textContent = playbackStatus;
   $('micHint').textContent = voice.stream
     ? 'マイクはオンです。'
@@ -1445,28 +1750,25 @@ function clock() {
 
 function drawPhaseHeaders() {
   const title = state.phase === 'vote' && state.runoff ? '決選投票' : PHASE_TITLES[state.phase] || '';
-  const heroLabel = state.phase === 'lobby'
-    ? '待合室'
-    : state.phase === 'opening'
-      ? '最初の夜'
-      : state.phase === 'ended'
-        ? (state.day ? state.day + '日目・決着' : '決着')
-        : state.day + '日目';
-  const overline = '月待ち村 ／ ' + (state.phase === 'lobby' ? '待合室' : state.day ? state.day + '日目' : '最初の夜');
   const alive = state.players.filter(p => p.alive).length;
   const total = state.players.length;
   const countHtml = state.phase === 'lobby'
     ? ['参加 ', total + ' / ' + (state.capacity ?? MAX_PLAYERS) + ' 人']
     : ['生存 ', alive + ' / ' + total + ' 人'];
 
-  $('allOverline').textContent = overline;
-  document.querySelectorAll('[data-stage-overline]').forEach(el => { el.textContent = overline; });
-  document.querySelectorAll('[data-hero-label]').forEach(el => { el.textContent = heroLabel; });
-  document.querySelectorAll('[data-phase-title]').forEach(el => { el.textContent = title; });
-
-  $('allCount').replaceChildren(document.createTextNode(countHtml[0]), node('b', countHtml[1], 'count-number'));
+  const period = ['appeal','day'].includes(state.phase) ? 'day'
+    : ['defense','vote'].includes(state.phase) ? 'vote' : ['opening','night'].includes(state.phase) ? 'night' : '';
+  const symbol = {day:'sun', vote:'sunset', night:'moon'}[period] || 'stage';
+  $('mastPhaseIcon').replaceChildren(svgIcon(symbol));
+  $('mastPhase').textContent = (state.day ? state.day + '日目　' : '') + title;
+  $('mastAlive').textContent = countHtml[0] + countHtml[1];
   $('voiceCount').textContent = countHtml[0] + countHtml[1];
-  $('stageStatus').textContent = title + ' · ' + countHtml[0] + countHtml[1];
+  const track = document.querySelector('.phase-track');
+  track.hidden = !period;
+  for (const step of track.children) {
+    if (step.dataset.step === period) step.setAttribute('aria-current','step');
+    else step.removeAttribute('aria-current');
+  }
 
   const [speaker, next] = speakingOrder(state);
   const strip = $('speakerStrip');
@@ -1495,35 +1797,62 @@ function drawPhaseHeaders() {
   $('allStageBtn').replaceChildren(document.createTextNode((state.phase === 'lobby' ? '配役・開始を開く' : '進行を開く') + ' '), arrow);
 }
 
+$('openVillageHistory').onclick = () => {
+  nav('stage');
+  $('historyCard').focus();
+};
+
+function roomNewsRow(event) {
+  const row = villageNewsRow(event);
+  if (isLossNews(event)) row.prepend(svgIcon(({execution:'ruling', nightLoss:'dawn'})[event.kind] || 'bell'));
+  return row;
+}
+
 function drawVillageUpdates() {
   const news = state.news || [];
+  const latestLoss = state.phase !== 'lobby' && news.findLast(e => e.day >= state.day && isLossNews(e));
+  const notice = $('lossNotice'), noticeKey = latestLoss ? JSON.stringify(latestLoss) : '';
+  if (notice.dataset.key !== noticeKey) {
+    notice.dataset.key = noticeKey;
+    notice.hidden = !latestLoss;
+    notice.replaceChildren(...(latestLoss ? [roomNewsRow(latestLoss)] : []));
+  }
   $('newsCard').hidden = state.phase === 'lobby';
   const feed = $('newsFeed'), key = JSON.stringify(news);
   if (feed.dataset.key !== key) {
     feed.dataset.key = key;
-    feed.replaceChildren(...news.slice().reverse().map(e => {
-      const li = node('li');
-      li.append(node('small', e.day ? e.day + '日目' : '開始時'), node('span', e.text));
-      return li;
-    }));
-    if (!news.length) feed.append(node('li', 'まだ処刑・夜の犠牲者・COはありません。', 'subtle'));
-    $('stageNews').replaceChildren(...Array.from(feed.children, li => li.cloneNode(true)));
+    const items = news.slice().reverse().map(roomNewsRow);
+    if (!items.length) items.push(node('li', 'まだ処刑・夜の犠牲者・COはありません。', 'subtle'));
+    feed.replaceChildren(...items.slice(0, 3).map(li => li.cloneNode(true)));
+    $('stageNews').replaceChildren(...items.slice(0, 3));
+    const older = $('olderStageNews');
+    older.hidden = items.length <= 3;
+    older.querySelector('summary').textContent = '以前の出来事（' + Math.max(0, items.length - 3) + '件）';
+    older.querySelector('ol').replaceChildren(...items.slice(3));
+    if (older.hidden) older.open = false;
     feed.scrollTop = 0;
   }
-  drawPack();
+  drawChatPicker();
+  const rooms = connected ? privateRooms(state) : [];
+  const pack = rooms.find(room => room.id === 'pack');
+  $('packNames').hidden = !pack;
+  $('packNames').textContent = pack ? '生存中の仲間の人狼　' + (pack.members.filter(id => id !== state.me).map(seatName).join('、') || '自分ひとり') : '';
+  $('openPrivateChat').hidden = !rooms.length;
+  $('openPrivateChat').textContent = rooms.length ? privateRoomName(rooms[0]) + '専用チャットを開く' : '';
   const readings = state.readings || [];
   const expectsReading = ['medium','seer'].includes(state.role);
-  $('personalCard').hidden = !readings.length && !state.pack?.length && !expectsReading;
+  $('personalCard').hidden = !readings.length && !rooms.length && !expectsReading;
   $('readingTitle').hidden = $('lastReading').hidden = !readings.length && !expectsReading;
+  $('readingTitle').textContent = expectsReading ? 'あなたの占い・霊能結果' : 'あなたの能力結果';
   $('lastReading').textContent = readings.at(-1) || (state.role === 'medium' ? 'まだ霊能結果はありません。処刑があるとここに届きます。' : '初日の朝に占い結果が届きます。');
   $('earlierReadings').hidden = readings.length < 2;
   $('earlierReadings').querySelector('ul').replaceChildren(...readings.slice(0,-1).reverse().map(s => node('li',s)));
   const ballots = state.packVotes || [];
   $('packBallots').hidden = !ballots.length;
   $('packBallots').textContent = ballots.length ? '仲間の噛み先　' + ballots.map(v => seatName(v.from) + ' → ' + v.targets.map(seatName).join('・')).join(' ／ ') : '';
-  $('timeoutHint').hidden = !state.moderation.powerTimeout || !state.powers.length || !playerById(state.me)?.alive;
+  $('timeoutHint').hidden = !state.powerRequired;
   $('timeoutHint').textContent = 'この村では、能力を選ばず時間切れになると突然死します。' +
-    (state.phase === 'vote' ? '投票中に使える役職の能力を選んでください。' : state.pack?.length && state.phase === 'night' ? '仲間の噛み先の投票も有効です。' : '');
+    (state.powers.some(p=>p.id==='bankVote') ? '投票するか、票を貯めてください。' : state.phase === 'vote' ? '投票中に使える役職の能力を選んでください。' : state.pack?.length && state.phase === 'night' ? '仲間の噛み先の投票も有効です。' : '');
 }
 
 $('finishMySpeech').onclick = () => send('nextSpeaker');
@@ -1564,6 +1893,7 @@ function render() {
   drawChat();
   drawClaims();
   drawRecords();
+  drawBallot();
   clock();
   paintVisibleScenes();
   updateTabDots();
@@ -1642,7 +1972,7 @@ $('listen').onclick = async () => {
   voice.setPlaybackMuted(mute);
   if (!mute) {
     try { await voice.listen(); }
-    catch { notice('相手の声を再生できませんでした。もう一度「相手の声を再生する」を押してください。'); }
+    catch { notice('通話相手の声をオンにできませんでした。スイッチをもう一度押してください。'); }
   }
   renderVoice();
 };

@@ -11,6 +11,9 @@ const phases = {
   defense: '決選前の弁明', vote: '夕方の投票', night: '夜の行動', judgment: '結果待ち', ended: 'ゲーム終了',
 };
 
+const lossLabels = new Map([['execution','処刑結果'], ['nightLoss','夜明けの報告'], ['timeout','時間切れ']]);
+export const isLossNews = event => lossLabels.has(event.kind);
+
 export function speakingOrder(state) {
   if (!['appeal', 'defense'].includes(state.phase)) return [];
   const seats = state.appealQueue.map(id => state.players.find(p => p.id === id));
@@ -35,7 +38,7 @@ export function publicBoard(state) {
     speaker: speaker?.id ?? null, nextSpeaker: next?.id ?? null,
     capacity: state.capacity,
     result: phase === 'ended' ? (state.winner === '全滅' ? '村は全滅しました' : state.winner + 'の勝利') : '',
-    news: (state.news || []).map(({day,text}) => ({day,text})).reverse(),
+    news: (state.news || []).map(({day,text,kind}) => lossLabels.has(kind) ? {day,text,kind} : {day,text}).reverse(),
     lastVote: lastVote ? lastVote.day + '日目・' + (lastVote.runoff ? '決選' : '開票') + '　' + lastVote.result : '',
     ballots: (lastVote?.rows || []).map(({voter, target, voided}) => ({
       voter: names.get(voter),
@@ -68,6 +71,15 @@ export function remainingTime(deadline) {
   if (!deadline) return '';
   const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+
+export function villageNewsRow(event) {
+  const label = lossLabels.get(event.kind);
+  const row = element('li', label ? 'news-row loss-row' : 'news-row');
+  const day = event.day ? event.day + '日目' : '開始時';
+  row.append(element('small', 'news-day', label ? day + ' · ' + label : day),
+    element(label ? 'strong' : 'span', 'news-text', event.text));
+  return row;
 }
 
 function claimRow({day, name, previous, claim}) {
@@ -153,11 +165,7 @@ export function drawBoard(root, board) {
   const parts = [heading];
   if (board.result) parts.push(element('p', 'board-result', board.result));
   if (!lobby && board.news?.length) {
-    parts.push(historyPanel(root, 'older-news', '村の進行', '', board.news, ({day,text}) => {
-      const row = element('li', 'board-history-row');
-      row.append(element('small', 'board-history-day', day ? day + '日目' : '開始時'), element('span', 'board-history-text', text));
-      return row;
-    }));
+    parts.push(historyPanel(root, 'older-news', '村の進行', '', board.news, villageNewsRow));
   }
   if (!lobby && board.claims && board.reports) {
     const history = element('section', 'board-history');
