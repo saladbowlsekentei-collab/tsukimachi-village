@@ -21,7 +21,7 @@ export function speakingOrder(state) {
 // This is the entire payload sent to the capture window. Never forward a seat's view.
 export function publicBoard(state) {
   const {phase, players} = state;
-  const lastVote = state.votes?.at(-1);
+  const lastVote = state.moderation?.showVotes === false ? null : state.votes?.at(-1);
   const [speaker, next] = speakingOrder(state);
   const names = new Map(players.map(p => [p.id, p.name]));
   const declarations = players.flatMap(p => p.claims.map((event, i) => ({
@@ -35,6 +35,7 @@ export function publicBoard(state) {
     speaker: speaker?.id ?? null, nextSpeaker: next?.id ?? null,
     capacity: state.capacity,
     result: phase === 'ended' ? (state.winner === '全滅' ? '村は全滅しました' : state.winner + 'の勝利') : '',
+    news: (state.news || []).map(({day,text}) => ({day,text})).reverse(),
     lastVote: lastVote ? lastVote.day + '日目・' + (lastVote.runoff ? '決選' : '開票') + '　' + lastVote.result : '',
     ballots: (lastVote?.rows || []).map(({voter, target, voided}) => ({
       voter: names.get(voter),
@@ -151,6 +152,13 @@ export function drawBoard(root, board) {
   roster.append(caption, seats);
   const parts = [heading];
   if (board.result) parts.push(element('p', 'board-result', board.result));
+  if (!lobby && board.news?.length) {
+    parts.push(historyPanel(root, 'older-news', '村の進行', '', board.news, ({day,text}) => {
+      const row = element('li', 'board-history-row');
+      row.append(element('small', 'board-history-day', day ? day + '日目' : '開始時'), element('span', 'board-history-text', text));
+      return row;
+    }));
+  }
   if (!lobby && board.claims && board.reports) {
     const history = element('section', 'board-history');
     history.append(element('h2', '', 'COと結果報告（自己申告）'));

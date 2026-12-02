@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, view } from './game.mjs';
 import { MAX_PLAYERS } from './public/rules.js';
-import { HEADER, PART, VERSION, CHAT_VERSION, safetyNumber, verifyChallenge } from './public/secure.js';
+import { HEADER, PART, VERSION, CHAT_VERSION, PACK_CHAT_VERSION, safetyNumber, verifyChallenge } from './public/secure.js';
 
 const assets = new Map(Object.entries({
   '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'],
@@ -106,12 +106,12 @@ export function attachVillageSessions(wss) {
     let room, player, waiting, waitTimer;
     const nonce=randomBytes(32).toString('base64url');
     let authenticating=false;
-    const lastSeq={ [VERSION]:0, [CHAT_VERSION]:0 };
+    const lastSeq={ [VERSION]:0, [CHAT_VERSION]:0, [PACK_CHAT_VERSION]:0 };
     let commands = 0, frames = 0, windowStart = 0;
     ws.heartbeat = true;
     ws.on('pong', () => { ws.heartbeat = true; });
     ws.on('error', () => ws.terminate());
-    const authTimer = setTimeout(() => { if (!player) ws.close(1008); }, 15_000);
+    const authTimer = setTimeout(() => { if (!player) ws.close(1013); }, 15_000);
     function removeRequest() {
       if (!waiting) return;
       clearTimeout(waitTimer);
@@ -176,10 +176,11 @@ export function attachVillageSessions(wss) {
         const seen=new Set();
         for (let i=HEADER;i<data.length;i+=PART) {
           const id=data[i], dest=room.players.find(p=>p.id===id);
-          if (!dest || seen.has(id) || !canHear(room,player,dest,data[0]===CHAT_VERSION?'text':'voice')) continue;
+          const medium=data[0]===PACK_CHAT_VERSION?'pack':data[0]===CHAT_VERSION?'text':'voice';
+          if (!dest || seen.has(id) || !canHear(room,player,dest,medium)) continue;
           seen.add(id);
           const peer = sockets.get(dest);
-          if (peer?.readyState === WebSocket.OPEN && peer.bufferedAmount < (data[0]===CHAT_VERSION?262_144:32_768)) {
+          if (peer?.readyState === WebSocket.OPEN && peer.bufferedAmount < (data[0]===VERSION?32_768:262_144)) {
             const packet=Buffer.concat([data.subarray(0,HEADER),Buffer.from([player.id]),data.subarray(i+1,i+PART)]);
             peer.send(packet);
           }
@@ -220,6 +221,7 @@ export function attachVillageSessions(wss) {
           }
           return;
         }
+        if(msg.type==='refresh'){sendState(room,player);return;}
         if (msg.type === 'approve' || msg.type === 'decline') {
           if (player.id !== room.host) throw Error('村主だけが操作できます。');
           const request = room.joinRequests.get(msg.requestId);
@@ -246,7 +248,12 @@ export function attachVillageSessions(wss) {
           for(const p of room.players.filter(p=>p===player || oldListeners.includes(p) || canHear(room,player,p,'text'))){
             sendState(room,p);
           }
-        } else if (['choose','power','cancelPower'].includes(msg.type) && oldTurn === room.turn) sendState(room,player);
+        } else if (['choose','power','cancelPower'].includes(msg.type) && oldTurn === room.turn) {
+          sendState(room,player);
+          if(room.phase==='night' && (msg.type==='choose' || ['attack','pierce','spare','stockAttack'].includes(msg.ability))){
+            for(const mate of room.players.filter(o=>canHear(room,player,o,'pack')))sendState(room,mate);
+          }
+        }
         else push(room);
       } catch (e) {
         send(ws, { type: 'error', ...(['talkChannel','roomVoice'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
@@ -264,10 +271,13 @@ export function attachVillageSessions(wss) {
     const now = Date.now();
     for (const room of rooms.values()) {
       let changed = advance(room,now);
+      const activeGame=room.phase!=='lobby' && room.phase!=='ended';
+      const occupied=room.players.some(p=>p.connected);
+      const abandoned=!occupied && room.players.every(p=>p.left || now-p.offlineSince>=15*60_000);
       for (const p of [...room.players]) {
         if (p.connected || p.left) continue;
         const away = now - p.offlineSince;
-        if (away >= 120_000) { expire(room,p,now); changed = true; }
+        if (abandoned || !activeGame && away>=15*60_000) { expire(room,p,now); changed = true; }
         else if (room.host === p.id && away >= 15_000 && room.players.some(o => o.connected)) { changeHost(room); changed = true; }
       }
       if (changed) push(room);

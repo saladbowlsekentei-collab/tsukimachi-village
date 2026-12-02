@@ -1,6 +1,9 @@
-import {byId, change, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
+import {announce, giveReading, byId, change, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
 
 const compulsory=new Set(['後追い','突然死','退出']);
+export function expireUnused(r,players) {
+  for(const p of players)if(die(r,p,'突然死'))announce(r,p.name+' が時間切れで脱落しました。');
+}
 export function die(r,p,cause,forced=false) {
   if(!p?.alive)return false;
   const inevitable=compulsory.has(cause);
@@ -26,7 +29,7 @@ export function settle(r) {
       if(first || cause==='突然死' || cause==='退出'){
         for(const m of live(r).filter(o=>o.role==='medium' && enabled(r,o))){
           const result=r.day+'日目の霊能：'+mediumLine(p);
-          tell(m,result);remember(r,m.name+'の'+result);
+          giveReading(m,result);remember(r,m.name+'の'+result);
         }
       }
       if(passive && ((p.role==='猫又' && (first||bitten))||(p.role==='人狼キラー' && bitten)||(p.role==='黒猫' && first))){
@@ -121,6 +124,8 @@ export function execute(r,p) {
   if(p.role==='貴族の息子' && !p.fx.used.proxy && enabled(r,p)){
     p.fx.used.proxy=true;p=pick(live(r).filter(o=>o!==p))||p;note(r,'処刑される人が交代しました。');
   }
-  if(die(r,p,'処刑')){r.executed=p.id;note(r,p.name+' が処刑されました。');}
-  else note(r,p.name+' は処刑を生き延びました。');
+  const died=die(r,p,'処刑');
+  if(died)r.executed=p.id;
+  const result=p.name+(died?' が処刑されました。':' は処刑を生き延びました。');
+  note(r,result);announce(r,result);
 }

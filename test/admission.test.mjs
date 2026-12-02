@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EventEmitter} from 'node:events';
+import {EventEmitter,once} from 'node:events';
 import {WebSocket} from 'ws';
 import {attachVillageSessions} from '../server.mjs';
 import {CHAT_VERSION, HEADER, VERSION, header, newEndpoint, newIdentity, newSecret, openFrame, safetyNumber, sealFrame, signChallenge, verifyChallenge} from '../public/secure.js';
@@ -209,4 +209,23 @@ test('starting a match clears outstanding applications and closing the last seat
   const closed=waitFor(waiting.ws,type('denied'));
   await request(host.ws,{type:'leave'},type('left'));
   await closed;
+});
+
+test('a mobile seat resumes with its identity, role and private results after more than two minutes offline',async t=>{
+  const server=memoryVillage(t),secret=newSecret();
+  let now=Date.now();t.mock.method(Date,'now',()=>now);
+  const host=await login(server,'create','村主',secret),seats=[host];
+  for(let i=2;i<=5;i++)seats.push(await join(server,host,'席'+i,secret));
+  await saveLineup(host.ws,{wolf:1,seer:1,citizen:3});
+  const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='day'));
+  host.ws.send(JSON.stringify({type:'start',turn:0}));
+  const states=(await Promise.all(started)).map(m=>m.state);
+  const index=states.findIndex(s=>s.role==='seer'), saved=seats[index], before=states[index];
+  const close=once(saved.ws,'close');saved.ws.close();await close;
+  now+=125_000;
+  await new Promise(resolve=>setTimeout(resolve,350));
+  const back=await login(server,'resume',before.players[index].name,secret,host.code,saved);
+  const after=(await request(back.ws,{type:'refresh'},m=>m.state?.me===before.me)).state;
+  assert.equal(after.role,'seer');assert(after.players[index].alive);
+  assert.deepEqual(after.readings,before.readings);assert(after.readings.length);
 });

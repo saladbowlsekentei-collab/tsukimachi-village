@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {newEndpoint,newSecret,newIdentity,header,sealFrame,openFrame,HEADER,safetyNumber} from '../public/secure.js';
+import {newEndpoint,newSecret,newIdentity,header,sealFrame,openFrame,HEADER,PACK_CHAT_VERSION,safetyNumber} from '../public/secure.js';
 import {audienceChanged} from '../public/private-call.js';
 import {bindPushToTalk} from '../public/push-to-talk.js';
 import {Voice} from '../public/audio.js';
@@ -165,6 +165,15 @@ test('only current group peers can send or play ciphertext in a private role cha
   permitted=false;assert.equal(await late,false);
   const pending=clients[0].transmit(new Int16Array(640),5,()=>assert.fail('membership changed during encryption'));
   clients[0].update(state(0,[]));await pending;
+  for (const [i,c] of clients.entries()) c.update({...state(i,[]),phase:'vote',turn:6,channel:null,
+    chatChannel:null,pack:i<2?[1,2]:[]});
+  let secretWire;
+  assert(await clients[0].sendChat('typed','投票中の人狼専用',()=>true,wire=>{secretWire=wire;},PACK_CHAT_VERSION));
+  assert.equal(secretWire[0],PACK_CHAT_VERSION);assert.equal(secretWire[HEADER],2);
+  secretWire[HEADER]=1;
+  const heard=[];
+  for(const c of clients.slice(1))await c.receive(secretWire.buffer,()=>assert.fail(),(...m)=>heard.push(m));
+  assert.deepEqual(heard,[[1,'pack','投票中の人狼専用']]);
   for(const c of clients)c.close();
 });
 

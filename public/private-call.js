@@ -1,10 +1,12 @@
-import { HEADER, PART, PCM_BYTES, VERSION, CHAT_VERSION, header, sealFrame, openFrame } from './secure.js';
+import { HEADER, PART, PCM_BYTES, VERSION, CHAT_VERSION, PACK_CHAT_VERSION, header, sealFrame, openFrame } from './secure.js';
 
 function route(state,version){
+  if(version===PACK_CHAT_VERSION)return state?.pack?.includes(state.me)?'pack':null;
   return version===CHAT_VERSION && state && Object.hasOwn(state,'chatChannel')?state.chatChannel:state?.channel;
 }
 function audible(state,from,to,version=VERSION) {
   if (!from?.connected || !to?.connected || from.id === to.id) return false;
+  if(version===PACK_CHAT_VERSION)return from.alive && to.alive && !!state.pack?.includes(from.id) && state.pack.includes(to.id);
   if(version===VERSION && state.voiceEnabled===false)return false;
   if (state.phase === 'day') return from.alive;
   if (state.phase === 'appeal'||state.phase === 'defense') return from.alive && from.id===state.appealQueue[0];
@@ -72,13 +74,13 @@ export class PrivateCall {
     const recipients=state.players.filter(p=>audible(state,this.me,p,version) && this.peers.get(p.id)?.keys);
     if (!recipients.length) return false;
     const entries=recipients.map(p=>this.peers.get(p.id));
-    if(version===CHAT_VERSION && state.players.some(p=>audible(state,this.me,p,version) && !this.peers.get(p.id)?.keys))return false;
+    if(version!==VERSION && state.players.some(p=>audible(state,this.me,p,version) && !this.peers.get(p.id)?.keys))return false;
     const bytes=await sealFrame(header(turn,++this[counter],version),state.me,recipients.map((p,i)=>[p.id,entries[i].keys.send]),pcm);
     if (this.state?.turn!==turn || route(this.state,version)!==route(state,version) || !recipients.every((p,i)=>this.peers.get(p.id)===entries[i] && audible(this.state,this.me,this.state.players.find(o=>o.id===p.id),version))) return false;
     return write(bytes)!==false;
   }
-  hasChatListeners(){
-    return !!this.state?.players.some(p=>audible(this.state,this.me,p,CHAT_VERSION));
+  hasChatListeners(version=CHAT_VERSION){
+    return !!this.state?.players.some(p=>audible(this.state,this.me,p,version));
   }
   async transmit(samples,turn,write) {
     if(this.sending)return;
@@ -89,19 +91,19 @@ export class PrivateCall {
       await this.transmitPayload(pcm,turn,VERSION,write);
     } finally {this.sending=false;}
   }
-  sendChat(kind,text,valid,write){
+  sendChat(kind,text,valid,write,version=CHAT_VERSION){
     const state=this.state;
-    const ch=route(state,CHAT_VERSION);
+    const ch=route(state,version);
     const bytes=new TextEncoder().encode(JSON.stringify([ch,kind,text]));
     if(!ch || (kind==='caption' && state.channel!==ch) || bytes.length>PCM_BYTES-2 || !validMessage(kind,text))return Promise.resolve(false);
     const padded=new Uint8Array(PCM_BYTES);
     new DataView(padded.buffer).setUint16(0,bytes.length);padded.set(bytes,2);
-    const task=this.chatOut.then(()=>valid() && route(this.state,CHAT_VERSION)===ch && this.transmitPayload(padded,state.turn,CHAT_VERSION,wire=>valid() && write(wire)));
+    const task=this.chatOut.then(()=>valid() && route(this.state,version)===ch && this.transmitPayload(padded,state.turn,version,wire=>valid() && write(wire)));
     this.chatOut=task.catch(()=>{});
     return task;
   }
   receive(buffer,play,onChat){
-    if(new Uint8Array(buffer)[0]!==CHAT_VERSION)return this.receivePacket(buffer,play,onChat);
+    if(new Uint8Array(buffer)[0]===VERSION)return this.receivePacket(buffer,play,onChat);
     const task=this.chatIn.then(()=>this.receivePacket(buffer,play,onChat));
     this.chatIn=task.catch(()=>{});
     return task;
@@ -109,7 +111,7 @@ export class PrivateCall {
   async receivePacket(buffer,play,onChat) {
     if (buffer.byteLength!==HEADER+PART) return;
     const bytes=new Uint8Array(buffer), dv=new DataView(buffer), state=this.state;
-    const chat=bytes[0]===CHAT_VERSION, counter=chat?'chatSeq':'seq';
+    const pack=bytes[0]===PACK_CHAT_VERSION, chat=pack || bytes[0]===CHAT_VERSION, counter=chat?'chatSeq':'seq';
     if (!state || (!chat && bytes[0]!==VERSION) || dv.getUint32(1)!==state.turn) return;
     const from=bytes[HEADER], seq=dv.getUint32(5), entry=this.peers.get(from);
     if (!entry?.keys || seq<=entry[counter] || !audible(state,state.players.find(p=>p.id===from),this.me,bytes[0])) return;
@@ -121,9 +123,12 @@ export class PrivateCall {
     try {
       const length=new DataView(pcm).getUint16(0);
       const [channel,kind,text]=JSON.parse(new TextDecoder().decode(new Uint8Array(pcm,2,length)));
-      const expected=['opening','night'].includes(state.phase)?route(state,CHAT_VERSION):'village';
+      const expected=pack?'pack':['opening','night'].includes(state.phase)?route(state,CHAT_VERSION):'village';
       const sender=state.players.find(p=>p.id===from);
-      if(channel===expected && validMessage(kind,text) && (kind!=='caption'||audible(state,sender,this.me)))onChat?.(from,kind,text);
+      if(channel===expected && validMessage(kind,text) && (kind!=='caption'||!pack && audible(state,sender,this.me))){
+        if(pack)onChat?.(from,'pack',text);
+        else onChat?.(from,kind,text);
+      }
     } catch { /* Ignore malformed text from a peer. */ }
   }
   close() { this.state=null;this.me=null;this.peers.clear(); }

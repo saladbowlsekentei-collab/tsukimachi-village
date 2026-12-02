@@ -60,7 +60,7 @@ ul,ol{list-style:none;padding:0}
 .switch button{width:50%;font-size:.96rem;min-height:44px;border-radius:6px;font-weight:650}
 .switch [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #18373328}
 .entry label,#lineupDialog label,#help label,#moderationForm label:not(.caption-switch),#lineupCard label,#actionBody label{display:block;font-size:.9rem;font-weight:700;margin:.85rem 0 .35rem}
-.entry input,.entry select,#lineupDialog input,#lineupDialog select,#help input,#moderationForm select,#lineupCard select,#actionBody select,#actionBody input,#allAlert input{border:1px solid #b8c7b7;border-radius:.45rem;padding:.62rem .75rem;background:#fffefb;color:var(--ink);width:100%;min-height:44px}
+.entry input,.entry select,#lineupDialog input,#lineupDialog select,#help input,#moderationForm select,#extensions,#sceneTarget,#coDay,#lineupCard select,#actionBody select,#actionBody input,#allAlert input{border:1px solid #b8c7b7;border-radius:.45rem;padding:.62rem .75rem;background:#fffefb;color:var(--ink);width:100%;min-height:44px}
 .entry input::placeholder{color:#647267}
 #code{letter-spacing:.04em}
 .hint{color:var(--muted);font-size:.89rem;line-height:1.65;margin-top:.65rem}
@@ -177,15 +177,10 @@ ul,ol{list-style:none;padding:0}
 .compact .avatar{width:1.8rem;height:1.8rem;font-size:.87rem}
 .compact .msg-body p{font-size:.89rem}
 
-/* CO trail & list */
+/* CO list */
 .claim-list li{display:grid;grid-template-columns:minmax(5rem,8rem) minmax(0,1fr);align-items:center;gap:.7rem;padding:.5rem 0;border-top:1px solid #e5e7dd}
 .claim-list li:first-child{border-top:0;padding-top:0}
 .claim-name{display:flex;align-items:center;gap:.5rem;font-weight:700;font-size:.89rem;overflow-wrap:anywhere}
-.trail{display:flex;align-items:center;flex-wrap:wrap;gap:.22rem .38rem;line-height:1.7}
-.trail del{color:#647065;text-decoration-thickness:1.5px}
-.trail .arrow{font-size:.82rem;color:#677468}
-.current{color:#254a34;background:#e0edda;border-radius:.32rem;padding:.06rem .5rem;font-weight:700}
-.withdrawn{background:#eceae2;color:#57594e}
 .chip-row{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem}
 .chip{display:inline-flex;align-items:center;gap:.3rem;font-size:.82rem;font-weight:650;padding:.2rem .58rem;border-radius:.38rem;background:#eef3ea;color:#274736;border:1px solid #d4dfd0}
 .chip.white{background:#f3f7ef;color:#254a34;border-color:#b8cfb4}
@@ -291,8 +286,6 @@ ul,ol{list-style:none;padding:0}
 .co-table th,.co-table td{padding:.7rem .55rem;border-bottom:1px solid var(--line);vertical-align:middle}
 .co-table thead th{font-size:.82rem;color:var(--muted);background:#f0f3ea}
 .co-table th[scope=row]{font-weight:650;white-space:nowrap}
-.event-step{display:inline-flex;align-items:center;gap:.25rem}
-.event-step small{font-size:.69rem;color:var(--muted)}
 .co-table .muted{color:var(--muted);font-size:.86rem}
 #reportsCard .co-controls{border-top:0;padding-top:0;margin-top:0;margin-bottom:.8rem}
 .report-list{display:grid;gap:.45rem}
@@ -467,7 +460,6 @@ dialog dd{margin:0}
   .co-table th,.co-table td{padding:.65rem .25rem}
   .co-table th[scope=row]{font-size:.87rem}
   .claim-list li{grid-template-columns:4.5rem 1fr;gap:.35rem}
-  .co-table .event-step{flex-wrap:wrap}
   .co-controls{gap:.4rem}
   .co-controls label{width:100%}
   .co-controls select{max-width:100%;flex:1}
@@ -477,3 +469,22 @@ dialog dd{margin:0}
   #message{bottom:4.4rem}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+.village-news,.report-list,#earlierReadings ul{max-height:14rem;overflow:auto}
+.village-news{list-style:none;padding:0;margin:0}
+.village-news li{display:flex;gap:.7rem;padding:.45rem 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.village-news small{flex:none;color:var(--muted)}
+#personalCard,#packChatCard{border-left:4px solid var(--rail)}
+#lastReading,#packBallots{font-weight:650}
+#personalCard h3,#hostControls details{margin-top:.7rem}
+#packChatCard:not([hidden]) ~ .chat-surface{min-height:18rem}
+.chat-pane:has(#packChatCard:not([hidden])){overflow:visible;flex:1 0 auto}
+#packFeed,.chat-pane:has(#packChatCard:not([hidden])) #chatFeed{max-height:28svh;overflow:auto}
+#packFeed:empty{display:none}
+#coDay{max-width:10rem}
+.co-table-wrap{max-height:52svh}
+.co-table thead th{position:sticky;top:0}
+.co-table th[scope=row]{white-space:normal;overflow-wrap:anywhere}
+#stageRules{margin:.6rem 0}
+
+.co-verdict{display:block;color:var(--muted);overflow-wrap:anywhere}

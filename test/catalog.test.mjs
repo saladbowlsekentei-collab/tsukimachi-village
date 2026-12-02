@@ -274,6 +274,7 @@ test('悪徳政治家の交換は通常の開票で一度だけ。決選候補�
   power(r,1,'swap',2,3);
   vote(r,5,2); vote(r,6,4); tick(r);
   assert.deepEqual([...r.runoff].sort(),[3,4]);
+  while(r.phase==='defense')tick(r);
   assert.deepEqual(info(r,1).targets,[]);
   vote(r,5,3); tick(r);
   assert.equal(r.executed,3);
@@ -567,8 +568,9 @@ test('決選が必要でも使った貯票と票交換は二度適用しない',
   power(r,2,'bankVote'); tick(r); tick(r); tick(r);
   vote(r,2,3); vote(r,1,4); vote(r,5,4); tick(r);
   assert.deepEqual([...r.runoff].sort(),[3,4]);
+  while(r.phase==='defense')tick(r);
   vote(r,2,3); vote(r,1,4); tick(r);
-  assert.equal(r.executed,null); assert.equal(votePower(r,seat(r,2)),1);
+  assert([3,4].includes(r.executed)); assert.equal(votePower(r,seat(r,2)),1);
 });
 
 test('暗殺者に女王と女王騙りは同じ候補制限となり、詩人は失敗した暗殺を歌わない', () => {

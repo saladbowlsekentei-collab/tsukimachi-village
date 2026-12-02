@@ -1,10 +1,18 @@
 import {allMoves,actions,openingActions} from './role-actions.mjs';
-import {byId,change,cityMember,drunk,enabled,fox,has,inheritRole,live,mediumLine,nameOf,note,pair,parentFox,pick,reading,remember,shuffled,suppressed,tell,wolf,zombie} from './role-world.mjs';
-import {die,settle} from './role-outcomes.mjs';
+import {announce,giveReading,byId,change,cityMember,drunk,enabled,fox,has,inheritRole,live,mediumLine,nameOf,note,pair,parentFox,pick,reading,remember,shuffled,suppressed,tell,wolf,zombie} from './role-world.mjs';
+import {die,expireUnused,settle} from './role-outcomes.mjs';
 
 function reportFallen(r) {
   const fallen=r.players.filter(p=>!p.alive && p.fx.deathPhase===r.phase && p.fx.deathDay===r.day && !p.left);
   if(r.phase==='night' || fallen.length)note(r,fallen.length?fallen.map(p=>p.name).join('、')+' が夜に倒れました。':'昨夜の犠牲者はいませんでした。');
+  if(r.phase==='night' || fallen.length){
+    const bitten=fallen.filter(p=>p.fx.cause==='人狼の襲撃');
+    const other=fallen.filter(p=>p.fx.cause!=='人狼の襲撃');
+    const lines=[];
+    if(bitten.length)lines.push('人狼の襲撃で死亡：'+bitten.map(p=>p.name).join('、'));
+    if(other.length)lines.push('夜の脱落者：'+other.map(p=>p.name).join('、'));
+    announce(r,lines.join(' ／ ') || '昨夜の犠牲者はいませんでした。',r.day+1);
+  }
   for(const p of live(r).filter(p=>enabled(r,p))){
     if(p.role==='名探偵')for(const o of fallen)tell(p,o.name+' は'+nameOf(o.role)+'です。');
     if(p.role==='新聞配達' && fallen.length)note(r,'新聞：'+fallen.map(o=>o.name+'（'+o.fx.cause+'）').join('、'));
@@ -84,7 +92,7 @@ export function morning(r) {
       tell(p,'酔いが覚めました。役職を確認してください。');
       if(openingActions[p.role] && p.role!=='怪盗'){
         p.fx.awaitingPartner=true;
-        tell(p,'今日の自由討論中に「進行」で相手を選んでください。未指定なら討論終了時に抽選します。');
+        tell(p,'今日の自由討論中に「進行」で相手を選んでください。');
       }
     }
     if(p.role==='ジキルとハイド' && r.day>1)p.fx.hyde=!p.fx.hyde;
@@ -97,13 +105,20 @@ export function morning(r) {
   if(present.some(p=>p.role==='新種の人狼'))note(r,'新種の人狼の気配があります。');
   if(present.filter(p=>p.role==='チキン').length>=2)note(r,'チキンの鳴き声が響きました。');
 }
-export function night(r){
+export function night(r,missed=[]){
   const atStart=live(r);
   const moves=allMoves(r).filter(m=>{
     const p=byId(r,m.actor);
     return p?.alive && actions(r,p).some(a=>a.id===m.id && m.ids.every(n=>a.targets.includes(n)));
   });
   const of=id=>moves.filter(m=>m.id===id), actor=m=>byId(r,m.actor), target=m=>byId(r,m.ids[0]);
+  for(const p of atStart){
+    if(!['seer','偽占い師','賢者','妖術師','子狐','黒い占い師'].includes(p.role) || !actions(r,p).some(a=>a.id==='scan'))continue;
+    if(!moves.some(m=>m.actor===p.id && m.id==='scan')){
+      const selected=r.moves.get(p.id)?.main?.id==='scan';
+      giveReading(p,r.day+'日目の占い：'+(selected?'選んだ相手を占えませんでした。':'対象が未選択のため、判定はありません。'));
+    }
+  }
   const protectedIds=new Set(), traps=new Map(), blocked=new Set(), deaths=[];
   const kill=(p,cause,force=false)=>{if(p)deaths.push([p,cause,force]);};
   const wolves=atStart.filter(wolf);
@@ -167,16 +182,16 @@ export function night(r){
     switch(m.id){
       case 'scan': {
         if(p.role==='魔法少女')used(m);
-        if(p.role==='子狐' && !pick([false,true])){tell(p,'今夜の占いは失敗しました。');remember(r,p.name+'の占い失敗：'+o.name);break;}
+        if(p.role==='子狐' && !pick([false,true])){giveReading(p,r.day+'日目の占い：'+o.name+' の占いは失敗しました。');remember(r,p.name+'の占い失敗：'+o.name);break;}
         const exact=['賢者','妖術師'].includes(p.role);
         const answer=p.role==='偽占い師'?'人狼ではありません':reading(o,exact,r.day);
         const result=r.day+'日目の占い：'+o.name+' は'+answer+(exact?'です':'')+'。';
-        tell(p,result);remember(r,p.name+'の'+result);
+        giveReading(p,result);remember(r,p.name+'の'+result);
         if(!['偽占い師','子狐','妖術師'].includes(p.role) && ((parentFox(o) && o.fx.mutated!==r.day)||o.fx.hexDay===r.day||has(o,'狐憑き')))kill(o,'呪殺');
         break;
       }
       case 'deadRead':used(m);tell(p,'イタコの結果：'+o.name+' は'+nameOf(o.role)+'です。');break;
-      case 'medium':{const result=mediumLine(byId(r,r.executed));used(m);tell(p,result);remember(r,p.name+'の霊能：'+result);break;}
+      case 'medium':{const result=r.day+'日目の霊能：'+mediumLine(byId(r,r.executed));used(m);giveReading(p,result);remember(r,p.name+'の霊能：'+result);break;}
       case 'track':{
         const own=moves.filter(a=>a.actor===o.id);
         const acted=wolf(o)?r.sickNight!==r.day && !own.some(a=>['spare','stockAttack','sleep'].includes(a.id)):
@@ -201,7 +216,9 @@ export function night(r){
   const strikes=[];
   if(skipped)r.banked=Math.min(2,(r.banked||0)+1);
   else if(pack.length){
-    const options=shuffled([...new Set(pack.flatMap(m=>m.ids))]).slice(0,1+(r.banked||0));r.banked=0;
+    const tally=new Map();
+    for(const m of pack)for(const id of m.ids)tally.set(id,(tally.get(id)||0)+1);
+    const options=shuffled([...tally.keys()]).sort((a,b)=>tally.get(b)-tally.get(a)).slice(0,1+(r.banked||0));r.banked=0;
     for(const id of options){const m=pick(pack.filter(m=>m.ids.includes(id)));strikes.push([actor(m),byId(r,id),'人狼の襲撃',m.id==='pierce']);if(m.id==='pierce')used(m);}
   }
   const allDrunk=wolves.length>0 && wolves.every(drunk);
@@ -255,6 +272,7 @@ export function night(r){
     kill(o,cause,pierce);
   }
   for(const m of bombs)if(!triggered.has(m))kill(actor(m),'爆弾');
+  expireUnused(r,missed);
   for(const p of atStart)if(p.fx.ironDue===r.day)kill(p,'遅延した襲撃');
   for(const [p,cause,forced] of deaths)die(r,p,cause,forced);
   for(const m of escape)if(!target(m).alive && ['人狼の襲撃','狐の襲撃','ゾンビの襲撃'].includes(target(m).fx.cause))die(r,actor(m),'巻き添え');

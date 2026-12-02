@@ -92,6 +92,7 @@ export function setMove(r,p,id,ids) {
   return slots[option.slot];
 }
 export function readyVote(r,p){
+  if(r.moderation.powerTimeout && actions(r,p).length && !Object.keys(r.moves.get(p.id)||{}).length)return false;
   return r.abstain.includes(p.id)||r.choices.has(p.id)||!!r.moves.get(p.id)?.main || !r.players.some(o=>o.alive&&o!==p&&(!r.runoff.length||r.runoff.includes(o.id)));
 }
 export const ballot = (r,p) => !p.left && (p.alive || (p.fx.graveVote && !drunk(p) && !r.elderLost));

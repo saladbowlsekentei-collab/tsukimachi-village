@@ -16,8 +16,19 @@ export const zombie = p => ['ゾンビ','襲撃のゾンビ'].includes(p.role);
 export const has = (p,sub) => p.fx.subs.includes(sub);
 export const nameOf = role => roles[role]?.[0] || role;
 export function note(r,line){r.log.push(line);if(r.log.length>80) r.log.shift();}
-export function remember(r,text) {
-  r.recap.push({day:r.day,phase:r.phase,text});
+export function announce(r,text,day=r.day,claimant=null) {
+  if(claimant!==null)r.news=r.news.filter(e=>e.day!==day || e.claimant!==claimant);
+  r.news.push({day,text,claimant});
+  if(r.news.length>200)r.news.shift();
+}
+export function giveReading(p,text) {
+  tell(p,text);
+  p.readings.push(text);
+  if(p.readings.length>200)p.readings.shift();
+}
+export function remember(r,text,claimant=null) {
+  if(claimant!==null)r.recap=r.recap.filter(e=>e.day!==r.day || e.claimant!==claimant);
+  r.recap.push({day:r.day,phase:r.phase,text,...(claimant===null?{}:{claimant})});
   if(r.recap.length>1500)r.recap.shift();
 }
 export function tell(p,line){p.notes.push(line);if(p.notes.length>100)p.notes.shift();}
@@ -101,7 +112,7 @@ function transform(r,deck,counts) {
 }
 export function initialize(r,deck,counts) {
   const dealt=shuffled(deck);
-  r.players.forEach((p,i)=>{p.role=dealt[i];p.fx=fresh();p.notes=[];});
+  r.players.forEach((p,i)=>{p.role=dealt[i];p.fx=fresh();p.notes=[];p.readings=[];});
   transform(r,deck,counts);
   for(const sub of overlays) {
     const pool=shuffled(r.players.filter(p=>overlayEligible(p.role,sub)));
@@ -163,6 +174,9 @@ function baseGroups(r,p) {
   if(p.role==='ささやく双子' && p.fx.twin && !suppressed(r,p))g.push('twins-'+Math.min(p.id,p.fx.twin));
   return g;
 }
+export function packMember(r,p) {
+  return !['lobby','ended'].includes(r.phase) && p.alive && !p.left && !drunk(p) && wolf(p) && p.role!=='一匹狼';
+}
 export function groups(r,p) {
   if(p.left||drunk(p)||!p.alive)return [];
   const g=baseGroups(r,p);
@@ -184,6 +198,7 @@ export function channel(r,p,medium='voice') {
 }
 export function canHear(r,a,b,medium='voice'){
   if(a===b||b.left||!a.connected||!b.connected)return false;
+  if(medium==='pack')return packMember(r,a) && packMember(r,b);
   const c=channel(r,a,medium);return !!c && (c==='village'||channel(r,b,medium)===c);
 }
 export const readRole = p=>['大狼','新種の人狼'].includes(p.role)?'citizen':p.role;
@@ -204,6 +219,6 @@ export function firstReadings(r) {
     let result='初日占い：対象となる人がいませんでした。';
     if(o)result=p.role==='子狐' && !pick([false,true])?'初日占い：占いは失敗しました。':
       '初日占い：'+o.name+' は'+(exact?nameOf(readRole(o))+'です':'人狼ではありません')+'。';
-    tell(p,result);remember(r,p.name+'の'+result);
+    giveReading(p,result);remember(r,p.name+'の'+result);
   }
 }

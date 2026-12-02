@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { newSecret, newIdentity, newEndpoint, signChallenge, header, sealFrame, openFrame, HEADER, CHAT_VERSION } from '../public/secure.js';
+import { newSecret, newIdentity, newEndpoint, signChallenge, header, sealFrame, openFrame, HEADER, CHAT_VERSION, PACK_CHAT_VERSION } from '../public/secure.js';
 
 export function waitFor(ws, match, ms=3000) {
   return new Promise((resolve,reject)=>{
@@ -111,13 +111,16 @@ export function sessionTests(local) {
       seats.forEach((p,i)=>p.ws.off('message',collect[i]));
       assert.deepEqual(seen.sort((a,b)=>a-b),allowed.sort((a,b)=>a-b));
     }
+    const wolves=states.filter(s=>s.role==='wolf' && s.me!==source).map(s=>s.me);
     await route(states[0].turn,1,recipients.map(l=>l.to));
+    await route(states[0].turn,1,wolves,PACK_CHAT_VERSION);
     const vote=(await request(owner.ws,{type:'vote',turn:states[0].turn},m=>m.state?.phase==='vote')).state;
+    await route(vote.turn,2,wolves,PACK_CHAT_VERSION);
     const eliminated=states.findIndex(s=>s.role==='citizen')+1;
     const night=waitFor(speaker.ws,m=>m.state?.phase==='night');
     seats.forEach((p,i)=>p.ws.send(JSON.stringify({type:'choose',turn:vote.turn,target:i+1===eliminated?source:eliminated})));
     const next=(await night).state;
-    const wolves=states.filter(s=>s.role==='wolf' && s.me!==source).map(s=>s.me);
+    await route(next.turn,3,wolves,PACK_CHAT_VERSION);
     assert.equal(wolves.length,4);
     await route(next.turn,2,wolves);
     await route(next.turn,1,wolves,CHAT_VERSION);

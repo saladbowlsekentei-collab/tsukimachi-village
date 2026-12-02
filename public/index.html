@@ -70,7 +70,7 @@
 <aside id="speakerStrip" class="speaker-strip" aria-label="発言順" hidden>
 <div class="speaker-announcement" role="status" aria-atomic="true"><span id="speakerLabel"></span>
 <strong id="speakerName"></strong><span id="speakerNext"></span></div>
-<div class="speaker-clock"><small>残り</small><b data-clock>00:00</b></div></aside>
+<button type="button" class="secondary" id="finishMySpeech" hidden>発言を終える</button><div class="speaker-clock"><small>残り</small><b data-clock>00:00</b></div></aside>
 
 <section class="pane" id="view-all" role="tabpanel" aria-labelledby="tab-all">
 <div class="pane-head">
@@ -85,11 +85,13 @@
 </div>
 </div>
 <section class="card alert-strip" id="allAlert" hidden></section>
+<section class="card" id="newsCard" hidden><div class="card-head"><h2>村の進行</h2><button type="button" class="linkbtn" data-open="co">CO・投票先を見る →</button></div><ol id="newsFeed" class="village-news" aria-live="polite"></ol></section>
+<section class="card" id="personalCard" hidden><h2>自分に届いた情報</h2><p id="packNames" hidden></p><button type="button" class="secondary" data-open="chat" id="openPack" hidden>人狼専用チャットを開く</button><h3 id="readingTitle" hidden>あなたの占い・霊能結果</h3><p id="lastReading" hidden></p><details id="earlierReadings" hidden><summary>以前の結果</summary><ul></ul></details></section>
 <div class="overview-grid">
 <section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>通話</h2><button type="button" class="linkbtn" data-open="voice">通話を開く <span aria-hidden="true">→</span></button></div><ul class="people-mini" id="miniSeats"></ul></section>
 <section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>チャット</h2><button type="button" class="linkbtn" data-open="chat">チャットを開く <span aria-hidden="true">→</span></button></div><div class="feed compact" id="miniChat"></div></section>
 <section class="card wide" id="miniClaimsCard"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表</h2><button type="button" class="linkbtn" data-open="co">CO表を開く <span aria-hidden="true">→</span></button></div><ul class="claim-list" id="miniClaims"></ul><p class="empty" id="miniClaimsEmpty" hidden>まだCOはありません。</p></section>
-<section class="card wide" id="miniLineupCard" hidden><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-stage"/></svg>この村の配役</h2><button type="button" class="linkbtn" data-open="stage">配役・設定を開く <span aria-hidden="true">→</span></button></div><p class="subtle" id="miniLineupSummary"></p><div class="chip-row" id="miniLineupChips"></div></section>
+<section class="card wide" id="miniLineupCard" hidden><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-stage"/></svg>この村の配役</h2><button type="button" class="linkbtn" data-open="stage">進行を開く <span aria-hidden="true">→</span></button></div><p class="subtle" id="miniLineupSummary"></p><div class="chip-row" id="miniLineupChips"></div></section>
 </div>
 </section>
 
@@ -106,15 +108,17 @@
 <div class="timer" data-timer-wrap hidden><small>残り時間</small><strong data-clock>00:00</strong></div>
 </div>
 </div>
-<section class="card" id="actionCard" tabindex="-1"><h2 class="section-title" id="actionTitle"></h2><p class="subtle" id="instruction"></p><div id="actionBody"></div><div id="powers"></div></section>
+<section class="card" id="actionCard" tabindex="-1"><h2 class="section-title" id="actionTitle"></h2><p class="subtle" id="instruction"></p><div id="actionBody"></div><div id="powers"></div><p id="packBallots" hidden></p><p id="timeoutHint" hidden></p></section>
+<section class="card" id="hostControls" hidden><h2>村主の進行操作</h2><div class="tool-row"><button type="button" class="secondary" id="cutScene">残り時間をカット</button><button type="button" class="secondary" id="extendDay" hidden></button></div>
+<details><summary>場面を指定して移動</summary><label for="sceneTarget">移動先</label><select id="sceneTarget"></select><p class="subtle">夕方から直接移動すると投票は取り消されます。夜から移動すると、選択済みの夜の行動を処理します。</p><button type="button" class="secondary" id="forceScene">この場面へ移動</button></details></section>
 <section class="card" id="lineupCard" aria-labelledby="lineupHeading" hidden>
 <div class="card-head"><h2 id="lineupHeading">この村の配役</h2><button type="button" class="linkbtn" id="browseRoles">全役職を見る</button></div>
-<p id="plannedSeats"></p><button id="editCounts" type="button" class="primary">役職と人数を選ぶ</button>
+<p id="plannedSeats"></p><p id="stageRules" class="subtle" hidden></p><button id="editCounts" type="button" class="primary">役職と人数を選ぶ</button>
 <div id="plannedRoles" class="planned-roles"></div>
-<label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
+<div id="lobbyLineupOptions"><label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
 <details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役を見る</summary>
 <label for="previewSize">何人で遊ぶ例を見る？</label><select id="previewSize"></select>
-<div id="presetComparison"></div></details>
+<div id="presetComparison"></div></details></div>
 </section>
 <section class="card" id="votesCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">投票表</h2><span class="subtle">開票済みの結果</span></div><p class="subtle">開票した回から、各人の投票先を表示します。役職による票数の補正は集計時に適用されます。</p><div id="voteRounds"></div></section>
 <section class="card" id="recapCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">感想戦</h2><span class="subtle">日ごとの振り返り</span></div><p class="subtle">CO・自己申告と、実際に起きたことを日ごとに振り返れます。</p><div id="recapDays"></div></section>
@@ -130,8 +134,10 @@
 <label for="appealMin">一人ずつ話すのは何人で始めたとき？</label><select id="appealMin"></select>
 <label for="appealSeconds">一人が話せる時間</label><select id="appealSeconds"></select></div>
 <label for="discussionMinutes">昼にみんなで話し合う時間</label><select id="discussionMinutes"></select>
-<h3>夕方の投票で同票になったら</h3>
-<label class="caption-switch"><input type="checkbox" id="defense">決選投票の前に、候補が一人30秒ずつ弁明する</label>
+<label for="extensions">昼を60秒延長できる回数（1・2日目の合計）</label><input id="extensions" type="number" min="0" step="1" required>
+<h3>投票と役職のルール</h3>
+<label class="caption-switch"><input type="checkbox" id="showVotes">開票後、誰が誰に投票したか全員に公開する</label>
+<label class="caption-switch"><input type="checkbox" id="powerTimeout">能力を選べる人は、時間切れで未行動なら突然死する</label>
 <h3>夜に脱落者同士で使えるもの</h3>
 <label class="caption-switch"><input type="checkbox" id="afterlifeChat">文字チャット</label>
 <label class="caption-switch"><input type="checkbox" id="afterlifeVoice">ボイス通話</label>
@@ -147,7 +153,7 @@
 <div class="tool-row"><button type="button" class="secondary" id="openBroadcast" aria-describedby="captureHint">配信用画面を開く</button><button type="button" class="secondary" id="verifyPeople">端末の確認番号を見る</button></div>
 <p class="subtle" id="captureHint">配信には「配信用画面を開く」で開く別ウィンドウを指定してください。盤面だけを映す無音の画面です。夜の会話を配信に乗せたくないときは、配信ソフトでデスクトップ音声も切ってください。</p>
 </section>
-<section class="card" id="historyCard" hidden><h2 class="section-title">村の記録</h2><ol id="history"></ol></section>
+<section class="card" id="historyCard" hidden><h2 class="section-title">村の進行</h2><ol id="stageNews" class="village-news"></ol><details><summary>村の記録をすべて見る</summary><ol id="history"></ol></details></section>
 </div>
 </div>
 </section>
@@ -175,8 +181,11 @@
 <div><p class="overline" data-stage-overline>月待ち村</p><h1>チャット</h1></div>
 <p class="head-status" data-phase-title></p>
 </div>
+<section class="card" id="packChatCard" hidden><div class="card-head"><h2>人狼専用チャット</h2></div><p class="subtle" id="packAudience"></p>
+<div class="feed" id="packFeed" role="log" aria-label="人狼専用の発言" aria-live="polite"></div>
+<form class="compose" id="packForm"><label class="sr" for="packText">人狼専用メッセージ</label><input id="packText" maxlength="160" autocomplete="off" required placeholder="人狼の仲間だけに送る"><button id="sendPack" class="primary">仲間に送信</button></form></section>
 <div class="card chat-surface" id="chatCard" tabindex="-1">
-<div class="card-head"><h2>村の発言</h2><span class="subtle" id="chatChannel">村全体</span></div>
+<div class="card-head"><h2 id="chatHeading">村の発言</h2><span class="subtle" id="chatChannel">村全体</span></div>
 <label id="channelLabel" class="inline-select" hidden>夜の会話先<select id="talkChannel"></select></label>
 <div class="feed" id="chatFeed" role="log" aria-label="発言の履歴" aria-live="polite"></div>
 <p id="chatEmpty" class="empty">まだ発言はありません。</p>
@@ -190,9 +199,9 @@
 <p class="head-status" data-phase-title></p>
 </div>
 <div class="card focus-card" id="claimsCard" tabindex="-1">
-<div class="co-heading"><h2 class="section-title">みんなが名乗った役職</h2><p class="subtle">左から宣言順。取り消し線は過去のCOです。</p></div>
+<div class="co-heading"><h2 class="section-title">みんなが名乗った役職</h2><p class="subtle">日を選ぶと、その日時点のCOと開票済みの投票先を確認できます。</p></div>
 <div id="claimSummary" class="chip-row" hidden></div>
-<div class="co-table-wrap"><table class="co-table"><thead><tr><th scope="col">参加者</th><th scope="col">COの履歴と現在の宣言</th></tr></thead><tbody id="coRows"></tbody></table></div>
+<label for="coDay">表示する日</label><select id="coDay"></select><div class="co-table-wrap"><table class="co-table"><thead><tr><th scope="col">参加者</th><th scope="col">CO</th><th scope="col" id="coVoteHead">投票先</th></tr></thead><tbody id="coRows"></tbody></table></div>
 <form id="claimForm" class="co-controls"><label for="claimRole" id="claimLabel">あなたのCO</label><select id="claimRole"></select><button id="claimSubmit" class="primary">COする</button><button id="retractClaim" type="button" class="secondary">撤回する</button></form>
 <p class="subtle" id="coHint" role="status"></p>
 </div>
@@ -220,9 +229,9 @@
 <li><b>村を作って配役を組む</b><p>新しい村は全役職が0人です。「役職と人数を選ぶ」で使いたい役職にだけ人数を入れます。参加人数が決まる前に村を作り、一人で配役を途中保存できます。「人数別のおすすめ配役を見る」には参考例があります。</p></li>
 <li><b>対戦を配信する</b><p>配信ソフトでは「進行」の「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数、残り時間、座席、開票結果に加え、COの変更・撤回と占い・霊能の自己申告が新しい順に映ります。配信者は以前の履歴も開いて映せます。</p></li>
 <li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。「通話」で押している間だけ話すほか、「チャット」での手入力や自分の声の文字起こしでも参加できます。「CO表」には名乗った役職の履歴と、占い・霊能の自己申告が並びます。</p></li>
-<li><b>夕方は投票する</b><p>開票後に「進行」へ投票表が出ます。最多同票なら一度だけ決選投票を行います。村の設定によっては同票の人が一人30秒ずつ弁明します。再び同票なら処刑を見送ります。</p></li>
-<li><b>夜は仲間と話す</b><p>人狼は人狼の部屋で相談し、能力を使う人は45秒以内に対象を選びます。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
-<li><b>決着後は感想戦</b><p>全員で投票先、COや結果報告、その夜の実際の襲撃や護衛を見ながら話せます。ボイスを許可した村では全員の通話も開きます。</p></li></ol>
+<li><b>夕方は投票する</b><p>最多同票の候補は一人30秒ずつ弁明し、候補を絞って再投票します。再び決まらなければ同率の候補から抽選します。投票先を公開する村では「進行」と「CO表」で確認できます。</p></li>
+<li><b>夜は仲間と話す</b><p>人狼の専用文字チャットは昼も夜も開いています。夜は120秒以内に噛み先を選び、1票から襲撃が成立します。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
+<li><b>決着後は感想戦</b><p>全員でCOや結果報告、その夜の実際の襲撃や護衛を見ながら話せます。ボイスを許可した村では全員の通話も開きます。</p></li></ol>
 <h3>配役手帳</h3><label for="guideSearch">役職を探す</label><input id="guideSearch" type="search" placeholder="役職名"><div id="guide"></div><p><a href="/speech-license.txt" target="_blank" rel="noopener">音声認識ソフトウェアのライセンス</a></p></dialog>
 
 <dialog id="lineupDialog" aria-labelledby="lineupTitle">

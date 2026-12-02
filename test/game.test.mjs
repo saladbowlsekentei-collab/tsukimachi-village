@@ -33,7 +33,7 @@ function standardRoom(n=9) {
 }
 function fixture(roles,phase='night') {
   const r=roomOf(roles.length); r.phase=phase; r.day=1; r.deadline=1000; r.turn=1;
-  r.players.forEach((p,i)=>{p.role=roles[i];});return r;
+  r.customCounts=roleCounts(roles);r.players.forEach((p,i)=>{p.role=roles[i];});return r;
 }
 function choose(r,seat,target) { action(r,r.players[seat-1],'choose',{target}); }
 function timeUp(r) { assert(advance(r,r.deadline)); }
@@ -106,7 +106,8 @@ test('public COs track independent, conflicting declarations and retractions wit
   action(r,b,'claim',{role:'seer'});assert.equal(b.claims.length,1);
   assert.deepEqual(view(r,c).players.slice(0,2).map(p=>[p.role,p.claims[0].role]),[[null,'seer'],[null,'seer']]);
   action(r,a,'claim',{role:'guard'});action(r,a,'claim',{role:null});
-  assert.deepEqual(a.claims.map(c=>c.role),['seer','guard',null]);
+  assert.deepEqual(a.claims.map(c=>c.role),[null]);
+  assert.throws(()=>action(r,a,'claim',{role:'medium'}),/開始配役/);
   assert.throws(()=>action(r,b,'claim',{role:'toString'}));
   b.alive=false;assert.throws(()=>action(r,b,'claim',{role:'citizen'}));
   r.phase='night';assert.throws(()=>action(r,c,'claim',{role:'wolf'}));
@@ -216,13 +217,13 @@ test('restricted voice matrix, including dead listeners',()=>{
 test('a tie has one runoff, rematched ballots are secret and stale votes cannot carry over',()=>{
   const r=fixture(['wolf','seer','guard','citizen','citizen'],'vote');
   choose(r,1,2);choose(r,2,1);choose(r,3,1);choose(r,4,2);choose(r,5,3);
+  assert.equal(r.phase,'defense');timeUp(r);timeUp(r);
   assert.equal(r.phase,'vote');assert.deepEqual(r.runoff.sort(),[1,2]);assert.equal(r.choices.size,0);
   assert.throws(()=>choose(r,3,5));choose(r,1,2);choose(r,2,1);timeUp(r);
-  assert.equal(r.phase,'night');assert(r.players.every(p=>p.alive));
+  assert([1,2].includes(r.executed));assert.equal(r.players.filter(p=>!p.alive).length,1);
 });
 test('ballot history publishes final choices after the count, defends tied seats in order, then runs off once',()=>{
   const r=fixture(['wolf','seer','guard','citizen','citizen'],'vote'), [a,b,c,d,e]=r.players;
-  r.moderation.defense=true;
   choose(r,1,3);choose(r,1,2);choose(r,2,1);choose(r,3,1);choose(r,4,2);
   assert.deepEqual(view(r,e).votes,[]);
   choose(r,5,3);
@@ -239,12 +240,11 @@ test('ballot history publishes final choices after the count, defends tied seats
   assert.throws(()=>choose(r,3,4));choose(r,1,2);choose(r,2,1);timeUp(r);
   const [,runoff]=view(r,d).votes;
   assert(runoff.runoff);assert.deepEqual(runoff.rows.map(row=>row.target),[2,1,null,null,null]);
-  assert.equal(r.phase,'night');assert.match(runoff.result,/見送り/);
+  assert([1,2].includes(r.executed));assert.match(runoff.result,/抽選/);
 });
 test('disconnected defense candidates are skipped; grave ballots are attributed only at game end',()=>{
   const r=fixture(['wolf','citizen','citizen','citizen','墓場の司祭','citizen'],'vote');
   const [a,b,,,priest,f]=r.players;priest.alive=false;priest.fx.graveVote=true;
-  r.moderation.defense=true;
   choose(r,1,2);choose(r,2,1);choose(r,3,2);choose(r,5,1);
   b.connected=false;timeUp(r);
   assert.deepEqual(view(r,a).appealQueue,[1,2]);
@@ -276,7 +276,7 @@ test('living and dead have separate night audiences for every combination of voi
     r.phase=phase;r.appealQueue=[wolf.id];assert.equal(view(r,ghost).chatChannel,null);assert.equal(view(r,ghost).channel,null);
   }
   r.phase='lobby';
-  const flags={afterlifeChat:false,afterlifeVoice:true,defense:true};
+  const flags={afterlifeChat:false,afterlifeVoice:true,showVotes:false};
   assert.throws(()=>action(r,mate,'moderation',{...r.moderation,...flags}));
   assert.throws(()=>action(r,wolf,'moderation',{...r.moderation,afterlifeVoice:'true'}));
   action(r,wolf,'moderation',{...r.moderation,...flags});
@@ -353,7 +353,7 @@ for (const winner of ['市民陣営', '人狼陣営']) {
         assert.equal(advance(r,evening-1),false);
         expire();
         assert.equal(r.phase,'vote');
-        assert.equal(r.deadline-evening,45_000);
+        assert.equal(r.deadline-evening,100_000);
         assert.throws(() => send(living[0],'say',{text:'投票中'}));
         for (const p of living) {
           send(p,'choose',{target:p === target ? living.find(other => other !== p).id : target.id});
@@ -369,7 +369,7 @@ for (const winner of ['市民陣営', '人狼陣営']) {
         if (seer.alive) send(seer,'power',{ability:'scan',ids:[wolf.id]});
         for (const w of wolves.filter(p => p.alive)) send(w,'power',{ability:'attack',ids:[prey.id]});
         if (guard && winner === '市民陣営') send(guard,'power',{ability:'guard',ids:[prey.id]});
-        assert.equal(r.deadline-now,45_000);
+        assert.equal(r.deadline-now,120_000);
         assert.equal(advance(r,r.deadline-1),false);
         expire();
         assert.equal(prey.alive,!!guard && winner === '市民陣営');
@@ -388,3 +388,113 @@ for (const winner of ['市民陣営', '人狼陣営']) {
     }
   });
 }
+
+test('three tied finalists defend once, then only surviving finalists enter the no-ballot lottery',()=>{
+  const r=fixture(['wolf','citizen','citizen','citizen','citizen','citizen','citizen'],'vote');
+  choose(r,1,2);choose(r,2,3);choose(r,3,4);timeUp(r);
+  const speakers=[];
+  while(r.phase==='defense'){
+    speakers.push(r.appealQueue[0]);timeUp(r);
+  }
+  assert.deepEqual(speakers,[2,3,4]);
+  assert.deepEqual(view(r,r.players[0]).targets,[2,3,4]);
+  timeUp(r);
+  assert([2,3,4].includes(r.executed));
+  assert(r.news.some(e=>e.text.includes('抽選')));
+  assert.equal(r.votes.length,2);
+});
+
+test('lobby rules stay fixed through recap and hide individual ballots on every seat and on broadcast', async()=>{
+  const {publicBoard}=await import('../public/board.js');
+  const r=standardRoom(7), [h,g]=r.players;
+  assert.equal(r.moderation.powerTimeout,false);assert.equal(r.moderation.showVotes,true);
+  assert.throws(()=>action(r,g,'moderation',{...r.moderation,showVotes:false}),/村主/);
+  assert.throws(()=>action(r,h,'moderation',{...r.moderation,powerTimeout:1}));
+  action(r,h,'moderation',{...r.moderation,showVotes:false});
+  action(r,h,'start');
+  assert.throws(()=>action(r,h,'moderation',{...r.moderation,showVotes:true}));
+  const victim=r.players.find(p=>p!==h && p.role!=='wolf');
+  action(r,h,'vote');choose(r,1,victim.id);timeUp(r);
+  for(const phase of ['night','ended']){
+    r.phase=phase;
+    for(const player of r.players){
+      const state=view(r,player);
+      assert.deepEqual(state.votes,[]);
+      const board=publicBoard(state);assert.deepEqual(board.ballots,[]);assert(board.news.some(e=>e.text.includes(victim.name)));
+      assert(state.news.some(e=>e.text.includes(victim.name) && e.text.includes('処刑')));
+    }
+  }
+  action(r,h,'again');assert.equal(r.moderation.showVotes,false);
+});
+
+test('natural ability deadlines distinguish skipped, unavailable, passive and shared wolf actions',()=>{
+  const r=fixture(['wolf','wolf','seer','guard','medium','citizen','暗殺者','citizen','citizen','citizen']);
+  const [w,mate,seer,guard,medium,prey,assassin]=r.players;
+  assassin.fx.used.kill=true;
+  r.moderation.powerTimeout=true;
+  action(r,w,'power',{ability:'attack',ids:[prey.id]});
+  action(r,seer,'power',{ability:'scan',ids:[w.id]});
+  action(r,guard,'power',{ability:'guard',ids:[seer.id]});
+  action(r,guard,'cancelPower',{ability:'guard'});
+  assert.equal(advance(r,r.deadline-1),false);timeUp(r);
+  assert(w.alive && mate.alive && seer.alive && medium.alive && assassin.alive);
+  assert.equal(guard.fx.cause,'突然死');assert.equal(prey.fx.cause,'人狼の襲撃');
+  assert.equal(r.day,2);assert.match(view(r,seer).readings.at(-1),/参加者1 は人狼です/);
+  assert.deepEqual(view(r,w).readings,[]);
+  const off=fixture(['wolf','seer','guard','medium','citizen']);timeUp(off);
+  assert(off.players.every(p=>p.alive));
+  const opening=fixture(['wolf','番犬','citizen','citizen','citizen'],'opening');
+  opening.moderation.powerTimeout=true;timeUp(opening);
+  assert.equal(opening.players[1].fx.cause,'突然死');assert.equal(opening.players[1].fx.owner,undefined);
+});
+
+test('a host can cut early without a timeout penalty, jump phases, and extend the first two discussions within one budget',()=>{
+  const r=fixture(['wolf','seer','citizen','citizen','citizen'],'day'), [host,guest]=r.players;
+  Object.assign(r.moderation,{extensions:2,powerTimeout:true});
+  for(const [type,fields] of [['cut',{}],['extend',{}],['scene',{phase:'night'}]])assert.throws(()=>action(r,guest,type,fields),/村主/);
+  const before=r.deadline;action(r,host,'extend');assert.equal(r.deadline,before+60_000);
+  action(r,host,'scene',{phase:'night'});assert.equal(r.deadline,121_000);
+  action(r,host,'cut');assert.equal(r.day,2);assert(guest.alive && host.alive);
+  action(r,host,'extend');assert.throws(()=>action(r,host,'extend'));
+  action(r,host,'scene',{phase:'vote'});choose(r,1,3);
+  action(r,host,'scene',{phase:'day'});
+  assert.equal(r.choices.size,0);assert(r.players[2].alive);
+  action(r,host,'scene',{phase:'night'});action(r,host,'cut');assert.equal(r.day,3);
+  r.moderation.extensions=5;assert.throws(()=>action(r,host,'extend'));
+});
+
+test('a single wolf vote suffices and the wolf-only audience is private across all turns',()=>{
+  const r=fixture(['wolf','wolf','wolf','citizen','ささやく狂人','citizen','citizen','citizen','citizen','citizen']);
+  const [a,b,c,villager,ally,prey]=r.players;
+  for(const phase of ['opening','day','appeal','defense','vote','night','judgment']){
+    r.phase=phase;
+    assert.deepEqual(view(r,a).pack,[1,2,3]);assert.deepEqual(view(r,ally).pack,[]);
+    assert(canHear(r,a,c,'pack'));assert(!canHear(r,a,villager,'pack'));assert(!canHear(r,a,ally,'pack'));
+  }
+  r.phase='night';action(r,a,'power',{ability:'attack',ids:[prey.id]});
+  assert.deepEqual(view(r,b).packVotes,[{from:a.id,targets:[prey.id]}]);
+  assert.deepEqual(view(r,villager).packVotes,[]);timeUp(r);assert(!prey.alive);
+  r.phase='night';choose(r,1,4);choose(r,2,4);choose(r,3,5);timeUp(r);
+  assert(!villager.alive && ally.alive);
+  b.alive=false;assert(!canHear(r,a,b,'pack'));assert.deepEqual(view(r,b).pack,[]);
+  r.phase='ended';assert(!canHear(r,a,c,'pack'));
+});
+
+test('an enabled vote-time power gets its full input window even when everyone has voted',()=>{
+  for(const usePower of [false,true]){
+    const r=fixture(['wolf','狼少年','citizen','citizen','citizen','citizen'],'vote');
+    r.moderation.powerTimeout=true;
+    for(const p of r.players)choose(r,p.id,p.id===6?5:6);
+    assert.equal(r.phase,'vote');
+    if(usePower)action(r,r.players[1],'power',{ability:'disguise',ids:[3]});
+    else timeUp(r);
+    assert.equal(r.players[1].alive,usePower);assert.equal(r.phase,'night');
+  }
+});
+test('jumping from defense to voting keeps the runoff candidates and drops old ballots',()=>{
+  const r=fixture(['wolf','citizen','citizen','citizen','citizen','citizen'],'vote');
+  choose(r,1,2);choose(r,2,3);timeUp(r);
+  action(r,r.players[0],'scene',{phase:'vote'});
+  assert.deepEqual(view(r,r.players[0]).targets,[2,3]);assert.equal(r.choices.size,0);
+  choose(r,1,2);timeUp(r);assert.equal(r.executed,2);assert(r.votes[1].runoff);
+});
