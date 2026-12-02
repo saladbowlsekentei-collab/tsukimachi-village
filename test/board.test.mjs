@@ -4,10 +4,23 @@ import {act, addPlayer, newRoom, view} from '../game.mjs';
 import {plannedCounts, publicBoard} from '../public/board.js';
 import {seatsIn} from '../public/rules.js';
 
-test('the lobby previews the minimum deck and keeps custom sub-roles outside the seat count', () => {
+test('a new host can plan from an empty deck while arrivals leave the saved draft intact', () => {
   const room = newRoom('ABC234'), host = addPlayer(room, '村主');
-  assert.equal(seatsIn(plannedCounts(view(room, host))), 5);
+  assert.deepEqual(publicBoard(view(room, host)).lineup, []);
+  for (const draft of [{wolf:1}, {citizen:2, '双子':1}, {}]) {
+    act(room, host, {type:'preset', turn:0, preset:'custom', counts:draft}, 100);
+    assert.deepEqual(plannedCounts(view(room, host)), draft);
+  }
+  for (let i = 2; i <= 5; i++) addPlayer(room, '席'+i);
+  for (const counts of [{}, {citizen:3,wolf:1}, {citizen:5}, {wolf:1,citizen:3,'双子':1}]) {
+    act(room, host, {type:'preset', turn:0, preset:'custom', counts}, 100);
+    assert.deepEqual(plannedCounts(view(room, room.players[1])), counts);
+    assert.throws(() => act(room, host, {type:'start', turn:0}, 100));
+    assert.equal(room.phase, 'lobby');
+    assert(room.players.every(p => p.role === null));
+  }
   act(room, host, {type:'preset', turn:0, preset:'fox'}, 100);
+  for (let i = 6; i <= 8; i++) addPlayer(room, '席'+i);
   assert.equal(seatsIn(plannedCounts(view(room, host))), 7);
   act(room, host, {type:'preset', turn:0, preset:'custom', counts:{citizen:4, wolf:1, '恋人':2}}, 100);
   const state = view(room, host);
@@ -18,9 +31,10 @@ test('the lobby previews the minimum deck and keeps custom sub-roles outside the
 test('all seats project the same board, including public CO and only resolved vote results', () => {
   const room = newRoom('ABC234');
   for (let i = 0; i < 8; i++) addPlayer(room, '席' + i);
+  act(room, room.players[0], {type:'preset', turn:0, preset:'custom', counts:{citizen:6,wolf:2}}, 100);
   act(room, room.players[0], {type:'start', turn:0}, 100);
   room.phase = 'night';
-  room.players[0].claims.push({role:'seer'});
+  room.players[0].claims.push({role:'seer', day:1, time:100});
   room.players[1].alive = false;
   room.votes.push({day:1,runoff:false,result:'処刑を見送りました。',rows:[{voter:1,target:2}],graveRows:[{voter:2,target:1}]});
   const first = publicBoard(view(room, room.players[0]));
@@ -33,7 +47,7 @@ test('all seats project the same board, including public CO and only resolved vo
     assert.deepEqual(publicBoard(state), first);
   }
   assert.deepEqual(Object.keys(first).sort(),
-    ['phase','title','day','deadline','speaker','result','lastVote','ballots','players','lineup'].sort());
+    ['phase','title','day','deadline','speaker','result','lastVote','ballots','players','claims','reports','lineup'].sort());
   assert.deepEqual(first.players[0], {id:1,name:'席0',alive:true,claim:'占い師'});
   assert.equal(first.players[1].alive, false);
   assert.match(first.lastVote, /処刑を見送り/);
@@ -42,4 +56,46 @@ test('all seats project the same board, including public CO and only resolved vo
   assert(!JSON.stringify(first).includes(room.code));
   room.phase = 'defense'; room.appealQueue = [3, 4];
   assert.equal(publicBoard(view(room, room.players[0])).speaker, 3);
+});
+
+test('a mid-game capture gets declarations, withdrawals and self-reports from before it opened', () => {
+  const room = newRoom('ABC234');
+  const [ao, umi] = ['アオ', 'ウミ', 'ユキ', 'ハル', 'ソラ'].map(name => addPlayer(room, name));
+  const go = (player, type, fields, time) => act(room, player, {type, turn:room.turn, ...fields}, time);
+  go(ao, 'preset', {preset:'custom', counts:{wolf:1,citizen:4}}, 10);
+  go(ao, 'start', {}, 20);
+  go(ao, 'claim', {role:'seer'}, 30);
+  go(umi, 'claim', {role:'seer'}, 40);
+  go(umi, 'report', {kind:'seer',target:ao.id,result:'white'}, 50);
+  room.day = 2;
+  go(ao, 'claim', {role:'medium'}, 60);
+  go(umi, 'claim', {role:null}, 70);
+  go(umi, 'claim', {role:'guard'}, 70);
+  go(ao, 'report', {kind:'medium',target:umi.id,result:'black'}, 80);
+  go(ao, 'report', {kind:'medium',target:umi.id,result:'white'}, 90);
+  ao.alive = false;
+  const snapshot = publicBoard(view(room, umi));
+  assert.deepEqual(snapshot.claims, [
+    {day:2, name:'ウミ', previous:'撤回', claim:'狩人'},
+    {day:2, name:'ウミ', previous:'占い師', claim:'撤回'},
+    {day:2, name:'アオ', previous:'占い師', claim:'霊能者'},
+    {day:1, name:'ウミ', previous:'', claim:'占い師'},
+    {day:1, name:'アオ', previous:'', claim:'占い師'},
+  ]);
+  assert.deepEqual(snapshot.reports, [
+    {day:2, from:'アオ', target:'ウミ', kind:'medium', result:'white'},
+    {day:2, from:'アオ', target:'ウミ', kind:'medium', result:'black'},
+    {day:1, from:'ウミ', target:'アオ', kind:'seer', result:'white'},
+  ]);
+  const privateView = view(room, ao);
+  privateView.players[0].claims[0].privateNote = '非公開';
+  privateView.reports[0].privateResult = '非公開';
+  privateView.notes = ['非公開'];
+  privateView.recap = [{text:'非公開'}];
+  assert.deepEqual(publicBoard(privateView), snapshot);
+  room.phase = 'ended';
+  go(ao, 'again', {}, 100);
+  const next = publicBoard(view(room, ao));
+  assert.deepEqual(next.claims, []);
+  assert.deepEqual(next.reports, []);
 });

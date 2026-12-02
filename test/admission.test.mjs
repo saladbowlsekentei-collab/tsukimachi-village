@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import {WebSocket} from 'ws';
 import {attachVillageSessions} from '../server.mjs';
 import {CHAT_VERSION, HEADER, VERSION, header, newEndpoint, newIdentity, newSecret, openFrame, safetyNumber, sealFrame, signChallenge, verifyChallenge} from '../public/secure.js';
-import {join, login, request, sessionTests, type, waitFor} from './room-flow.mjs';
+import {join, login, request, saveLineup, sessionTests, type, waitFor} from './room-flow.mjs';
 
 // Use the production message handlers with two in-memory event queues per seat.
 // This fixture never creates an HTTP server, network socket, or listener.
@@ -63,6 +63,7 @@ test('the relay delivers afterlife text only to the other dead seat and drops mu
   const server=memoryVillage(t),secret=newSecret();
   let now=Date.now();t.mock.method(Date,'now',()=>now);
   const host=await login(server,'create','村主',secret), seats=[host];
+  await saveLineup(host.ws, {wolf:1,citizen:5});
   for(let i=2;i<=6;i++)seats.push(await join(server,host,'村人'+i,secret));
   const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='day'));
   host.ws.send(JSON.stringify({type:'start',turn:0}));
@@ -150,6 +151,7 @@ test('starting a match clears outstanding applications and closing the last seat
   const server=memoryVillage(t), secret=newSecret();
   const owner=await login(server,'create','村主',secret);
   for(let i=2;i<=5;i++) await join(server,owner,'参加'+i,secret);
+  await saveLineup(owner.ws, {wolf:1,citizen:4});
   const pending=await login(server,'join','未承認',secret,owner.code,null,'waiting');
   const refusal=waitFor(pending.ws,type('denied'));
   const {state}=await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='day');

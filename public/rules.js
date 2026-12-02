@@ -307,13 +307,19 @@ export function roleCounts(deck) {
   for (const role of deck) counts[role]++;
   return counts;
 }
-export function customProblem(counts, players) {
+export function draftProblem(counts) {
   if (!counts || typeof counts !== 'object' || Array.isArray(counts) ||
       Object.entries(counts).some(([r,n])=>!Object.hasOwn(roles,r) || !Number.isInteger(n) || n<0 || n>MAX_PLAYERS)) {
     return '各役職の人数を0〜20の整数で入力してください。';
   }
+  if (seatsIn(counts) > MAX_PLAYERS) return '本役職は合計20人まで選べます。';
+  return '';
+}
+export function customProblem(counts, players) {
+  const issue = draftProblem(counts);
+  if (issue) return issue;
   const total = seatsIn(counts);
-  if (total < 5 || total > MAX_PLAYERS) return '本役職の合計を5〜20人にしてください。';
+  if (total < 5) return total ? '開始には、本役職をあと'+(5-total)+'人分以上選んでください。' : 'ゲームを始めるには、本役職を5〜20人分選んでください。';
   const sum = ids => [...ids].reduce((n,r)=>n+(counts[r]||0),0);
   const wolves=sum(wolfKinds), foxes=sum(foxKinds);
   if (!wolves && !counts['闇の化身']) return '人狼として数える役職を1人以上入れてください。';

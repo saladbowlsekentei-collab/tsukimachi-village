@@ -1,4 +1,4 @@
-import { roles, presets, lineup, roleCounts, roleGroups, baseRoles, overlays, seatsIn, customProblem, MAX_PLAYERS } from './rules.js';
+import { roles, presets, lineup, roleCounts, roleGroups, baseRoles, overlays, seatsIn, draftProblem, customProblem, MAX_PLAYERS } from './rules.js';
 import { Voice } from './audio.js';
 import { CUE_LIST, SoundEffects, sceneCue } from './sfx.js';
 import { drawVillage, paintHeroScene, sceneMood } from './village.js';
@@ -483,12 +483,10 @@ function button(text, fn, css = 'secondary', disabled = false) {
 const roleInputs = new Map();
 function option(label, value) { const el = node('option', label); el.value = value; return el; }
 for (const s of [60, 90, 120, 150, 180]) $('appealSeconds').append(option(s + '秒', s));
-for (let n = 5; n <= MAX_PLAYERS; n++) $('appealMin').append(option(n + '人以上', n));
+for (let n = 5; n <= MAX_PLAYERS; n++) $('appealMin').append(option(n === 5 ? '参加人数にかかわらず' : n + '人以上で開始したとき', n));
 for (let m = 1; m <= 10; m++) $('discussionMinutes').append(option(m + '分', m));
-$('appealMode').onchange = () => { $('appealMin').disabled = $('appealSeconds').disabled = $('appealMode').value === 'off'; };
-$('moderationForm').onsubmit = e => {
-  e.preventDefault();
-  send('moderation', {
+function moderationDraft() {
+  return {
     appeals: $('appealMode').value,
     minPlayers: Number($('appealMin').value),
     seconds: Number($('appealSeconds').value),
@@ -496,8 +494,33 @@ $('moderationForm').onsubmit = e => {
     defense: $('defense').checked,
     afterlifeChat: $('afterlifeChat').checked,
     afterlifeVoice: $('afterlifeVoice').checked,
-  });
+  };
+}
+$('moderationForm').onsubmit = e => {
+  e.preventDefault();
+  send('moderation', moderationDraft());
 };
+function previewModeration() {
+  const draft = moderationDraft();
+  const inOrder = draft.appeals !== 'off';
+  $('appealOptions').hidden = !inOrder;
+  let morning = '朝はすぐに自由討論を始めます。';
+  if (inOrder) {
+    const when = draft.appeals === 'first' ? '初日の朝だけ' : '毎朝';
+    morning = when + '、生存者が席順に一人' + draft.seconds + '秒ずつ話します。';
+    if (draft.minPlayers > 5) morning = draft.minPlayers + '人以上で始めると、' + morning + (draft.minPlayers - 1) + '人以下なら自由討論から始めます。';
+  }
+  const night = [draft.afterlifeChat && '文字チャット', state.voiceEnabled !== false && draft.afterlifeVoice && 'ボイス通話'].filter(Boolean);
+  const lines = [morning, '自由討論は' + draft.discussion + '分。そのあと投票します。',
+    draft.defense ? '最多票が同じなら、候補が一人30秒ずつ弁明してから決選投票します。' : '最多票が同じなら、すぐに決選投票します。',
+    night.length ? '夜の脱落者同士は' + night.join('と') + 'が使えます。' : '夜の脱落者同士の会話はお休みです。'];
+  const preview = $('moderationPreview');
+  if (preview.textContent !== lines.join('')) preview.replaceChildren(...lines.map(line => node('li', line)));
+  const changed = Object.keys(draft).some(k => draft[k] !== state.moderation[k]);
+  $('saveModeration').textContent = changed ? 'この司会設定を保存' : '現在の司会設定を使用中';
+  $('saveModeration').disabled = !changed;
+}
+$('moderationForm').onchange = previewModeration;
 function drawModeration() {
   const lobby = state.phase === 'lobby';
   $('moderationCard').hidden = !lobby;
@@ -510,12 +533,13 @@ function drawModeration() {
     $('appealSeconds').value = settings.seconds;
     $('discussionMinutes').value = settings.discussion;
     for (const k of ['defense', 'afterlifeChat', 'afterlifeVoice']) $(k).checked = settings[k];
-    $('appealMin').disabled = $('appealSeconds').disabled = settings.appeals === 'off';
   }
   $('moderationFields').disabled = !connected || !editable;
   $('afterlifeVoice').disabled = state.voiceEnabled === false;
-  $('afterlifeVoice').parentElement.hidden = state.voiceEnabled === false;
+  $('afterlifeVoice').parentElement.title = state.voiceEnabled === false ? '村全体のボイスをオンにすると選べます。' : '';
+  $('afterlifeVoiceHint').hidden = state.voiceEnabled !== false;
   $('saveModeration').hidden = !editable;
+  if (lobby) previewModeration();
 }
 
 for (const key of ['すべて', '選択中', 'サブ役職', ...Object.keys(roleGroups)]) $('roleGroup').append(option(key, key));
@@ -538,7 +562,9 @@ for (const [id, [name]] of Object.entries(roles)) {
   label.append(input); $('roleFields').append(label); roleInputs.set(id, input);
 }
 function draftCounts() {
-  return Object.fromEntries([...roleInputs].filter(([id]) => availableRole(id)).map(([id, input]) => [id, input.valueAsNumber]));
+  return Object.fromEntries([...roleInputs].filter(([id]) => availableRole(id)).map(([id, input]) => [
+    id, input.value === '' && !input.validity.badInput ? 0 : input.valueAsNumber,
+  ]));
 }
 function updateLineupEditor() {
   const dialog = $('lineupDialog');
@@ -550,16 +576,16 @@ function updateLineupEditor() {
   filterEditor();
   const counts = draftCounts(), total = seatsIn(counts);
   const extra = [...overlays].reduce((sum, id) => sum + (counts[id] || 0), 0);
-  const issue = customProblem(counts);
+  const issue = draftProblem(counts);
   $('lineupTotal').textContent = '配役合計 ' + (Number.isFinite(total) ? total : '—') + '人' + (extra ? ' ＋ サブ役職 ' + extra + '件' : '') + ' ／ 現在の参加者 ' + state.players.length + '人';
-  const mismatch = customProblem(counts, state.players.length);
-  $('lineupHint').textContent = issue || (mismatch ? '先に保存できます。' + mismatch : '参加人数と一致しています。');
+  const startIssue = customProblem(counts, state.players.length);
+  $('lineupHint').textContent = issue || (startIssue ? '途中保存できます。' + startIssue : '配役と参加人数がそろいました。');
   $('saveLineup').disabled = !!issue || !connected || !!pendingLineup;
   $('cancelLineup').disabled = !!pendingLineup;
   for (const input of roleInputs.values()) input.disabled = !!pendingLineup;
 }
 function editLineup() {
-  const counts = state.customCounts ?? plannedCounts(state);
+  const counts = state.customCounts ?? {};
   for (const [id, input] of roleInputs) input.value = String(counts[id] ?? 0);
   $('roleSearch').value = ''; $('roleGroup').value = 'すべて';
   $('lineupDialog').showModal(); updateLineupEditor();
@@ -571,34 +597,32 @@ $('lineupDialog').onclose = () => { pendingLineup = null; };
 $('lineupForm').onsubmit = e => {
   e.preventDefault();
   const counts = draftCounts();
-  if (!connected || pendingLineup || customProblem(counts) || state?.me !== state?.host || state?.phase !== 'lobby') return;
+  if (!connected || pendingLineup || draftProblem(counts) || state?.me !== state?.host || state?.phase !== 'lobby') return;
+  if (state.preset === 'custom' && Object.entries(counts).every(([id, n]) => n === (state.customCounts[id] ?? 0))) {
+    $('lineupDialog').close();
+    return;
+  }
   pendingLineup = counts;
   updateLineupEditor();
   send('preset', { preset: 'custom', counts: state.catalogVersion >= 3 ? Object.fromEntries(Object.entries(counts).filter(([, n]) => n)) : counts });
 };
 
-for (const [id, name] of Object.entries(presets)) $('preset').append(option(name, id));
-$('preset').onchange = e => {
-  if (e.target.value === 'custom') { e.target.value = state.preset; editLineup(); }
-  else send('preset', { preset: e.target.value });
-};
 $('editCounts').onclick = editLineup;
 $('browseRoles').onclick = () => {
   $('help').showModal(); $('guideSearch').focus(); $('guideSearch').scrollIntoView({ block: 'start' });
 };
-$('previewSize').append(option('今の参加人数に合わせる', ''));
+$('previewSize').append(option('現在の参加人数', ''));
 for (let n = 5; n <= MAX_PLAYERS; n++) $('previewSize').append(option(n + '人', n));
 function compareLineups() {
   const count = Number($('previewSize').value) || Math.max(5, state.players.length);
   const list = node('dl');
   for (const [id, name] of Object.entries(presets)) {
-    if (id === 'custom') continue;
+    if (id === 'custom' || (id === 'fox' && count < 7)) continue;
     list.append(node('dt', name));
-    if (id === 'fox' && count < 7) { list.append(node('dd', '7人から選べます')); continue; }
     const entries = Object.entries(roleCounts(lineup(count, id))).filter(([, n]) => n > 0);
     list.append(node('dd', entries.map(([role, n]) => roles[role][0] + ' ×' + n).join('、')));
   }
-  $('presetComparison').replaceChildren(node('p', count + '人で遊ぶ場合'), list);
+  $('presetComparison').replaceChildren(node('p', count + '人で遊ぶ例'), list);
 }
 $('previewSize').onchange = compareLineups;
 
@@ -609,16 +633,15 @@ function drawLineup() {
   $('miniClaimsCard').hidden = lobby;
   if (!lobby) return;
   const host = state.me === state.host;
-  $('lineupControls').hidden = !host;
-  $('preset').value = state.preset;
-  $('preset').disabled = $('editCounts').disabled = !connected;
-  $('preset').querySelector('[value="custom"]').hidden = !Object.hasOwn(state, 'customCounts');
-  $('editCounts').hidden = state.preset !== 'custom';
+  $('editCounts').hidden = !host;
+  $('editCounts').disabled = !connected;
   const key = JSON.stringify([state.preset, state.customCounts, state.players.length]);
   if (key === plannedKey) return;
   plannedKey = key;
   const counts = plannedCounts(state);
-  const summary = presets[state.preset] + '　／　本役職 ' + seatsIn(counts) + '人分';
+  const summary = Object.values(counts).some(n => n > 0)
+    ? '本役職 ' + seatsIn(counts) + '人分 ／ 現在の参加者 ' + state.players.length + '人'
+    : '配役は未設定です。村主は一人でも準備を始められます。';
   $('plannedSeats').textContent = summary;
   $('miniLineupSummary').textContent = summary;
   const chips = Object.entries(counts)
@@ -661,6 +684,12 @@ async function copyInvite(container) {
   }
 }
 
+function lobbyStartHint() {
+  const issue = customProblem(plannedCounts(state), state.players.length);
+  if (issue) return issue;
+  return state.players.some(p => !p.connected) ? '離席中の参加者の復帰を待っています。' : '';
+}
+
 function drawOverviewAlert() {
   const box = $('allAlert');
   box.replaceChildren();
@@ -668,9 +697,7 @@ function drawOverviewAlert() {
   if (state.phase === 'lobby') {
     const text = node('div');
     const pending = state.joinRequests?.length || 0;
-    const min = state.preset === 'fox' ? 7 : 5, count = state.players.length;
-    const issue = state.preset === 'custom' ? customProblem(state.customCounts, count) : count < min ? '開始まであと' + (min - count) + '人です。' : '';
-    const waiting = issue || (state.players.some(p => !p.connected) ? '離席中の参加者の復帰を待っています。' : '');
+    const waiting = lobbyStartHint();
     text.append(
       node('p', pending ? '入村申請が ' + pending + '件 届いています' : '村コード ' + state.code + '（待合室）'),
       node('p', waiting || (host ? '全員がそろったら開始できます。' : '村主の開始を待っています。'), 'subtle')
@@ -679,6 +706,7 @@ function drawOverviewAlert() {
     actions.append(button('招待リンクをコピー', () => copyInvite(actions), 'secondary'));
     if (pending) actions.append(button('申請を確認 →', () => nav('stage', true), 'primary'));
     else if (host && !waiting && pendingVoice === null) actions.append(button('ゲームを始める', () => send('start'), 'primary'));
+    else if (host) actions.append(button('役職と人数を選ぶ', editLineup, 'primary'));
     else actions.append(button('配役・設定へ →', () => nav('stage', true), 'secondary'));
     box.append(text, actions);
     box.hidden = false;
@@ -743,8 +771,6 @@ function drawAction() {
     const row = node('div', undefined, 'tool-row');
     row.append(node('strong', state.code, 'room-code'), button('招待リンクをコピー', () => copyInvite(row), 'secondary'));
     body.append(row);
-    const min = state.preset === 'fox' ? 7 : 5, count = state.players.length;
-    const custom = state.preset === 'custom';
     const voiceWrap = node('div');
     const voiceLabel = node('label', '村全体のボイス'); voiceLabel.htmlFor = 'roomVoice';
     const roomVoice = $('createVoice').cloneNode(true); roomVoice.id = 'roomVoice';
@@ -759,8 +785,7 @@ function drawAction() {
     voiceWrap.append(voiceLabel, roomVoice);
     body.append(voiceWrap);
     const actions = node('div', undefined, 'tool-row');
-    const issue = custom ? customProblem(state.customCounts, count) : count < min ? '開始まであと' + (min - count) + '人です。' : '';
-    const waiting = issue || (state.players.some(p => !p.connected) ? '離席中の参加者の復帰を待っています。' : '');
+    const waiting = lobbyStartHint();
     if (host) actions.append(button('ゲームを始める', () => send('start'), 'primary', !!waiting || pendingVoice !== null));
     body.append(actions, node('p', waiting || (host ? '全員がそろったら開始してください。' : '村主の開始を待っています。'), 'subtle'));
   } else if (state.phase === 'ended') {
@@ -1177,7 +1202,12 @@ function renderVoice() {
   $('mic').textContent = micBusy ? 'マイクを確認中…' : voice.stream ? '発言中 · 離して終了' : '押している間だけ話す';
   $('mic').disabled = !connected || !!pendingChannel || !state.channel;
   $('mic').setAttribute('aria-pressed', String(!!voice.stream));
-  $('listen').hidden = voice.context?.state === 'running';
+  const playbackOn = !voice.playbackMuted && voice.context?.state === 'running';
+  $('listen').textContent = playbackOn ? '相手の声を消音する' : '相手の声を再生する';
+  const playbackStatus = playbackOn ? '再生オン。相手が話すと、この端末から声が流れます。'
+    : voice.playbackMuted ? '消音中。この端末では相手の声を再生しません。'
+    : '再生待ち。聞くだけで参加するときも、再生をオンにしてください。';
+  if ($('listenStatus').textContent !== playbackStatus) $('listenStatus').textContent = playbackStatus;
   $('micHint').textContent = voice.stream
     ? 'マイクはオンです。'
     : micBusy
@@ -1338,8 +1368,13 @@ $('captionSwitch').onchange = e => {
 };
 $('cancelRequest').onclick = () => finishRequest('入村申請を取り消しました。');
 $('listen').onclick = async () => {
-  try { await voice.listen(); sfx.unlock(); renderVoice(); }
-  catch { notice('音声を再生できませんでした。'); }
+  const mute = !voice.playbackMuted && voice.context?.state === 'running';
+  voice.setPlaybackMuted(mute);
+  if (!mute) {
+    try { await voice.listen(); }
+    catch { notice('相手の声を再生できませんでした。もう一度「相手の声を再生する」を押してください。'); }
+  }
+  renderVoice();
 };
 $('reveal').onclick = () => { shown = !shown; drawRole(); };
 const openLeave = () => $('leaveDialog').showModal();

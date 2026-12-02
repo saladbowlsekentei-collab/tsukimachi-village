@@ -149,6 +149,7 @@ test('a full game.mjs progression emits dawn, dusk, wolfHowl, dawn, ended, and l
   const room = newRoom('HOWL23');
   for (let i = 1; i <= 5; i++) addPlayer(room, '村人' + i);
   const host = room.players[0];
+  act(room, host, {type:'preset', turn:0, preset:'custom', counts:{citizen:4,wolf:1}}, now);
   let prev = view(room, host);
   const cues = [];
   const track = () => {

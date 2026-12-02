@@ -1,4 +1,4 @@
-import {customProblem, lineup, MAX_PLAYERS, presets, roles} from './public/rules.js';
+import {draftProblem, lineup, MAX_PLAYERS, presets, roleCounts, roles} from './public/rules.js';
 import {byId, canHear, change, channel, companions, enabled, firstReadings, fresh, groups, initialize, known, live, nameOf, note, pick, remember, selfRole, team, tell, wolf} from './role-world.mjs';
 import {actions, allMoves, ballot, openingActions, readyVote, setMove, votePower} from './role-actions.mjs';
 import {die, execute, settle, winners, winningSide} from './role-outcomes.mjs';
@@ -16,7 +16,7 @@ function roundData(){
 }
 export function newRoom(code,voiceEnabled=true) {
   if(typeof voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
-  return {code,voiceEnabled,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'standard',customCounts:null,
+  return {code,voiceEnabled,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{},
     moderation:{appeals:'off',minPlayers:5,seconds:60,discussion:3,defense:false,afterlifeChat:true,afterlifeVoice:false}, ...roundData()};
 }
 export function checkNewPlayer(room, name) {
@@ -275,12 +275,13 @@ export function act(room,p,msg,now) {
   }
   if (msg.type === 'start' && room.phase === 'lobby') return start(room, now);
   if (msg.type === 'preset' && room.phase === 'lobby' && typeof msg.preset === 'string' && Object.hasOwn(presets, msg.preset)) {
-    if (msg.preset === 'custom') {
-      const issue = customProblem(msg.counts);
-      if (issue) throw Error(issue);
-      room.customCounts = {...msg.counts};
-    }
-    room.preset = msg.preset;
+    // Older clients can still explicitly choose a preset. Freeze it at the selected size.
+    const counts = msg.preset === 'custom' ? msg.counts :
+      roleCounts(lineup(Math.max(minimum(msg.preset), room.players.length), msg.preset));
+    const issue = draftProblem(counts);
+    if (issue) throw Error(issue);
+    room.customCounts = {...counts};
+    room.preset = 'custom';
     return;
   }
   if (msg.type === 'vote' && room.phase === 'day' && p.alive) return phase(room, 'vote', now);

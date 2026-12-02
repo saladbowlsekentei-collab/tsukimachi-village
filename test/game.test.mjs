@@ -9,6 +9,11 @@ const roomOf = (n=9) => {
   return r;
 };
 const action = (r,p,type,extra={}) => act(r,p,{type,turn:r.turn,...extra},1000);
+function standardRoom(n=9) {
+  const r = roomOf(n);
+  action(r,r.players[0],'preset',{preset:'custom',counts:roleCounts(lineup(n,'standard'))});
+  return r;
+}
 function fixture(roles,phase='night') {
   const r=roomOf(roles.length); r.phase=phase; r.day=1; r.deadline=1000; r.turn=1;
   r.players.forEach((p,i)=>{p.role=roles[i];});return r;
@@ -17,7 +22,7 @@ function choose(r,seat,target) { action(r,r.players[seat-1],'choose',{target}); 
 function timeUp(r) { assert(advance(r,r.deadline)); }
 
 test('a lobby voice choice applies to every seat through the recap and rematch while text keeps its normal audiences',()=>{
-  const r=roomOf(7), [host,mate,tele,ghost,other]=r.players;
+  const r=standardRoom(7), [host,mate,tele,ghost,other]=r.players;
   assert.equal(view(r,mate).voiceEnabled,true);
   assert.throws(()=>action(r,mate,'roomVoice',{voiceEnabled:false}),/村主/);
   assert.throws(()=>action(r,host,'roomVoice',{voiceEnabled:'off'}));
@@ -53,7 +58,7 @@ test('a lobby voice choice applies to every seat through the recap and rematch w
 });
 
 test('moderated mornings enforce speaker turns, self-pass, host skip and discussion length',()=>{
-  const r=roomOf(5), [host,b,c,d,e]=r.players;
+  const r=standardRoom(5), [host,b,c,d,e]=r.players;
   const settings={appeals:'first',seconds:90,discussion:4};
   assert.throws(()=>action(r,b,'moderation',settings),/村主/);
   assert.throws(()=>action(r,host,'moderation',{...settings,seconds:20}));
@@ -69,11 +74,11 @@ test('moderated mornings enforce speaker turns, self-pass, host skip and discuss
   action(r,host,'nextSpeaker');assert.equal(r.appealQueue[0],e.id);
   action(r,e,'nextSpeaker');assert.equal(r.phase,'day');assert.equal(r.deadline,241_000);
   timeUp(r);timeUp(r);timeUp(r);assert.equal(r.phase,'day');assert.equal(r.day,2);
-  const daily=roomOf(5);
+  const daily=standardRoom(5);
   action(daily,daily.players[0],'moderation',{...settings,appeals:'daily'});action(daily,daily.players[0],'start');
   for(let i=0;i<8;i++)timeUp(daily);
   assert.equal(daily.day,2);assert.equal(daily.phase,'appeal');
-  const small=roomOf(5);
+  const small=standardRoom(5);
   action(small,small.players[0],'moderation',{...settings,minPlayers:10});
   action(small,small.players[0],'start');assert.equal(small.phase,'day');
 });
@@ -122,13 +127,12 @@ test('host can prepare a custom village, wait for matching seats, and keep the c
   action(room,host,'preset',{preset:'standard'});action(room,host,'start');
   assert.deepEqual(roleCounts(room.players.map(p=>p.role)),roleCounts(lineup(5,'standard')));
 });
-test('invalid compositions cannot overwrite the saved deck; twenty seats can play without a seer',()=>{
+test('invalid counts cannot overwrite a draft; twenty seats can play without a seer',()=>{
   const room=roomOf(20), [host]=room.players;
   const counts={...roleCounts([]),wolf:4,citizen:9,traitor:3,baker:2,fox:2};
   action(room,host,'preset',{preset:'custom',counts});
-  const invalid=[null,[],{}, {...counts,extra:0}, {...counts,citizen:'9'}, {...counts,baker:-1},
-    {...counts,wolf:0}, {...counts,citizen:9.5}, {...counts,citizen:21}, {...counts,citizen:10},
-    {...roleCounts([]),citizen:3,wolf:1}, {...roleCounts([]),wolf:2,traitor:2,fox:1}];
+  const invalid=[null,[], {...counts,extra:0}, {...counts,citizen:'9'}, {...counts,baker:-1},
+    {...counts,citizen:9.5}, {...counts,citizen:21}, {...counts,citizen:10}];
   for(const bad of invalid) {
     assert.throws(()=>action(room,host,'preset',{preset:'custom',counts:bad}));
     assert.deepEqual(room.customCounts,counts);
@@ -139,7 +143,7 @@ test('invalid compositions cannot overwrite the saved deck; twenty seats can pla
 });
 
 test('standard nine, role secrecy, initial white and host-only decisions',()=>{
-  const r=roomOf();
+  const r=standardRoom();
   const [host,guest]=r.players;
   assert.throws(()=>action(r,guest,'start'));
   action(r,host,'start'); assert.equal(r.phase,'day');
@@ -154,7 +158,7 @@ test('standard nine, role secrecy, initial white and host-only decisions',()=>{
   assert.throws(()=>addPlayer(r,'途中参加'));assert.throws(()=>act(r,host,{type:'vote',turn:0},1001));
 });
 test('twenty seats can play, the twenty-first is refused, and a vacant seat can be reused',()=>{
-  const r = roomOf(20);
+  const r = standardRoom(20);
   assert.throws(() => addPlayer(r,'21人目'), /満員/);
   leave(r,r.players[19],1000);
   assert.equal(addPlayer(r,'交代参加').id,20);

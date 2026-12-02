@@ -66,6 +66,29 @@ test('a held pointer or key must be pressed again after release, blur, audience 
   assert.deepEqual(events,Array.from({length:8},()=>['on','off']).flat());
 });
 
+test('local speaker mute flushes queued voice and leaves microphone capture independent', async () => {
+  const voice = new Voice(()=>{},()=>{},()=>{});
+  let stops = 0, buffers = 0;
+  const microphone = {getAudioTracks:()=>[], getTracks:()=>[]};
+  voice.stream = microphone;
+  voice.context = {state:'suspended',async resume(){this.state='running';},
+    currentTime:0, createBuffer(){buffers++;return {duration:0.04,getChannelData:()=>new Float32Array(640)};},
+    createBufferSource(){return {start(){},connect(){},stop(){stops++;}};}};
+  const frame = new DataView(new ArrayBuffer(1280));
+  await voice.listen();
+  voice.receive(1, frame);
+  voice.setPlaybackMuted(true);
+  assert.equal(stops, 1);
+  assert.equal(voice.next.size, 0);
+  await voice.listen();
+  voice.receive(1, frame);
+  assert.equal(buffers, 1);
+  assert.equal(voice.stream, microphone);
+  voice.setPlaybackMuted(false);
+  voice.receive(1, frame);
+  assert.equal(buffers, 2);
+});
+
 test('releasing while permission is pending stops the late microphone stream before capture',async t=>{
   const voice=new Voice(()=>assert.fail('unexpected frame'),()=>{},()=>{});
   let resolvePermission, signalRequest;

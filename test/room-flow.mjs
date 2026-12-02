@@ -18,6 +18,10 @@ export function request(ws,msg,match) {
   const response=waitFor(ws,match);ws.send(JSON.stringify(msg));return response;
 }
 export const type=t=>msg=>msg.type===t;
+export function saveLineup(ws, counts) {
+  return request(ws, {type:'preset', turn:0, preset:'custom', counts},
+    m=>m.state?.preset==='custom' && Object.entries(counts).every(([id,n])=>m.state.customCounts[id]===n));
+}
 export async function login(server,kind,name,secret,code='',saved=null,expect='session') {
   const {ws,nonce}=await server.open();
   const identity=saved?.identity || await newIdentity(), endpoint=await newEndpoint(secret,name,identity);
@@ -56,6 +60,7 @@ export function sessionTests(local) {
     const absent=await join(server,owner,'離席者',secret);
     const three=await join(server,owner,'参加三',secret);
     const four=await join(server,owner,'参加四',secret);
+    await saveLineup(owner.ws, {wolf:1,citizen:4});
     const started=(await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='day')).state;
     assert(!JSON.stringify(started).includes(owner.token));
     assert(!JSON.stringify(started).includes(owner.endpoint.admission));
@@ -68,6 +73,7 @@ export function sessionTests(local) {
   test('twenty seats receive only ciphertext for their own endpoint, then vote and switch to wolf-only audio',async t=>{
     const server=await local(t),secret=newSecret();
     const owner=await login(server,'create','参加1',secret), seats=[owner];
+    await saveLineup(owner.ws, {wolf:5,citizen:15});
     for(let n=2;n<=20;n++) {
       if (n===12) await new Promise(resolve=>setTimeout(resolve,1010));
       seats.push(await join(server,owner,'参加'+n,secret));

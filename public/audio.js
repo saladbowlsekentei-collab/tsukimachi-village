@@ -5,11 +5,13 @@ export class Voice {
     this.onChange = onChange;
     this.next = new Map();
     this.playing = new Set();
+    this.playbackMuted = false;
     this.generation = 0;
   }
   async listen() {
-    if (!this.context) {
+    if (!this.context || this.context.state === 'closed') {
       this.context = new AudioContext();
+      this.worklet = null;
       this.context.onstatechange = this.onChange;
     }
     if (this.context.state !== 'running') await this.context.resume();
@@ -56,8 +58,13 @@ export class Voice {
     for (const src of this.playing) { try { src.stop(); } catch {} }
     this.playing.clear(); this.next.clear();
   }
+  setPlaybackMuted(muted) {
+    this.playbackMuted = muted;
+    if (muted) this.flush();
+  }
   receive(id,pcm) {
     const ctx = this.context;
+    if (this.playbackMuted) { this.onSpeak(id); return; }
     if (ctx?.state !== 'running') return;
     const start = Math.max(ctx.currentTime + 0.015, this.next.get(id) || 0);
     if (start > ctx.currentTime + 0.22) return;
