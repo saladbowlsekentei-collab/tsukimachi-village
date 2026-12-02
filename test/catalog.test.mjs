@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {act, addPlayer, advance, canHear, leave, newRoom, view} from '../game.mjs';
 import {roles, roleGroups, overlays, dependencies, seatsIn, customProblem} from '../public/rules.js';
+import {roleGuide} from '../public/role-guide.js';
+import {publicBoard} from '../public/board.js';
 import {die, settle, winners, winningSide} from '../role-outcomes.mjs';
 import {actions, votePower} from '../role-actions.mjs';
 import {mediumLine, reading} from '../role-world.mjs';
@@ -57,6 +59,41 @@ for(const id of Object.keys(roles)){
     for(const p of r.players) assert.doesNotThrow(()=>JSON.stringify(info(r,p.id)));
   });
 }
+
+test('every selectable role has instructions, its own example and a victory condition', () => {
+  const examples = new Set();
+  for (const [group, ids] of Object.entries(roleGroups)) for (const id of ids) {
+    const guide = roleGuide(id);
+    assert.equal(guide.name, roles[id][0]);
+    assert.equal(guide.group, group);
+    assert.equal(guide.sub, overlays.has(id));
+    for (const key of ['play','example','win']) assert.ok(guide[key]?.trim(), id+' '+key);
+    examples.add(guide.example);
+  }
+  assert.equal(examples.size, Object.keys(roles).length);
+});
+
+test('private guides follow the role the seat can see, including apparent partners and concealed overlays', () => {
+  const room = board(['偽占い師','プリンセス','偽女王','guard','citizen','wolf']);
+  const [seer, princess, queen, guard, partner] = room.players;
+  guard.fx.subs.push('酔っぱらい','疫病神','悪魔','狐憑き');
+  assert.deepEqual([seer,princess,queen,guard].map(p=>view(room,p).role), ['seer','citizen','女王','citizen']);
+  assert.deepEqual(view(room,guard).knownSubRoles, []);
+  guard.fx.sober = true;
+  assert.equal(view(room,guard).role,'guard');
+  assert.deepEqual(view(room,guard).knownSubRoles,['狐憑き','酔っぱらい']);
+  guard.fx.awake = true;
+  assert.deepEqual(view(room,guard).knownSubRoles,['狐憑き','悪魔','酔っぱらい']);
+  partner.fx.fakeLover = seer.id;
+  const apparent = view(room,partner);
+  partner.fx.fakeLover = null;
+  partner.fx.partners.push(seer.id);
+  assert.deepEqual(apparent.knownSubRoles,['恋人']);
+  assert.deepEqual(apparent.knownSubRoles,view(room,partner).knownSubRoles);
+  assert.deepEqual(apparent.companions,view(room,partner).companions);
+  assert(!Object.hasOwn(publicBoard(view(room,guard)), 'knownSubRoles'));
+  assert(!view(room,seer).players.some(p=>Object.hasOwn(p,'subs') || Object.hasOwn(p,'knownSubRoles')));
+});
 
 test('wolf variants, fake seer and fox rules produce distinct readings and private results',()=>{
   for(const role of ['大狼','新種の人狼','狼憑き','狼憑きの狩人','番犬']){

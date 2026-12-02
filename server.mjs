@@ -14,6 +14,7 @@ const assets = new Map(Object.entries({
   '/broadcast': ['broadcast.html','text/html'], '/broadcast.js': ['broadcast.js','text/javascript'], '/board.js': ['board.js','text/javascript'],
   '/audio.js': ['audio.js','text/javascript'], '/sfx.js': ['sfx.js','text/javascript'], '/mic.js': ['mic.js','text/javascript'],
   '/rules.js': ['rules.js','text/javascript'], '/village.js': ['village.js','text/javascript'],
+  '/role-guide.js': ['role-guide.js','text/javascript'],
   '/secure.js': ['secure.js','text/javascript'], '/seat.js': ['seat.js','text/javascript'],
   '/private-call.js': ['private-call.js','text/javascript'],
   '/push-to-talk.js': ['push-to-talk.js','text/javascript'],

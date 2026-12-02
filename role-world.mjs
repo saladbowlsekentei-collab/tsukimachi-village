@@ -38,6 +38,15 @@ export function selfRole(p){
   if (p.role==='偽女王') return '女王';
   return p.fx.stolenMask || p.role;
 }
+export function knownSubRoles(p) {
+  if (drunk(p)) return [];
+  const shown = [];
+  if (p.fx.partners.length || p.fx.fakeLover) shown.push('恋人');
+  if (has(p,'狐憑き')) shown.push('狐憑き');
+  if (p.fx.awake) shown.push('悪魔');
+  if (p.fx.sober && has(p,'酔っぱらい')) shown.push('酔っぱらい');
+  return shown;
+}
 export function change(p,role){p.role=role;delete p.fx.stolenMask;tell(p,'今の役職：'+nameOf(selfRole(p))+'。');}
 export function inheritRole(r,receiver,source,steal=false){
   const role=source.role;
@@ -126,7 +135,7 @@ export function companions(r,p) {
   if(drunk(p))return [];
   const lines=[];
   for(const id of [...p.fx.partners,...(p.fx.fakeLover?[p.fx.fakeLover]:[])])lines.push('恋人：'+byId(r,id).name);
-  if(p.fx.minion)lines.push('あなたは悪魔の眷属です。');
+  if(p.fx.minion)lines.push('あなたは悪魔の眷属です。決着まで生き残り、悪魔陣営の勝利を目指してください。');
   if(has(p,'狐憑き'))lines.push('サブ役職：狐憑き');
   if(fox(p))for(const o of r.players.filter(o=>has(o,'狐憑き')))lines.push('狐憑き：'+o.name);
   if(p.role==='ジキルとハイド')lines.push('今の人格：'+(p.fx.hyde?'ハイド（人狼側）':'ジキル（市民側）'));

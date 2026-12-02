@@ -17,6 +17,7 @@ test('the offline speech worker is same-origin and only its response permits Web
     return headers;
   }
   assert.doesNotMatch((await asset('/'))['Content-Security-Policy'],/unsafe-eval/);
+  assert.match((await asset('/role-guide.js'))['Content-Type'],/javascript/);
   assert.match((await asset('/speech/worker.js'))['Content-Security-Policy'],/wasm-unsafe-eval/);
   assert.equal((await asset('/speech/vosk.wasm'))['Content-Type'],'application/wasm');
 });

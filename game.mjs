@@ -1,5 +1,5 @@
 import {draftProblem, lineup, MAX_PLAYERS, presets, roleCounts, roles} from './public/rules.js';
-import {byId, canHear, change, channel, companions, enabled, firstReadings, fresh, groups, initialize, known, live, nameOf, note, pick, remember, selfRole, team, tell, wolf} from './role-world.mjs';
+import {byId, canHear, change, channel, companions, enabled, firstReadings, fresh, groups, initialize, known, knownSubRoles, live, nameOf, note, pick, remember, selfRole, team, tell, wolf} from './role-world.mjs';
 import {actions, allMoves, ballot, openingActions, readyVote, setMove, votePower} from './role-actions.mjs';
 import {die, execute, settle, winners, winningSide} from './role-outcomes.mjs';
 import {depart, morning, night, opening} from './role-night.mjs';
@@ -309,7 +309,7 @@ export function view(r,p) {
     catalogVersion:3,winner:r.winner,log:r.log,chat:r.chat,moderation:r.moderation,appealQueue:speakingTurn(r.phase)?r.appealQueue:[],
     reports:r.reports,votes:r.votes.map(({graveRows,rows,...round})=>({...round,rows:ended?[...rows,...graveRows]:rows})),
     ...(ended?{recap:r.recap}:{}),
-    runoff:!!r.runoff.length,me:p.id,role:play?selfRole(p):null,
+    runoff:!!r.runoff.length,me:p.id,role:play?selfRole(p):null,knownSubRoles:play?knownSubRoles(p):[],
     notes:p.notes,companions:play?companions(r,p):[],channel:channel(r,p),channels:night?groups(r,p):[],
     voicePeers:night?r.players.filter(o=>canHear(r,p,o)).map(o=>o.id):[],
     chatChannel:channel(r,p,'text'),chatPeers:night?r.players.filter(o=>canHear(r,p,o,'text')).map(o=>o.id):[],

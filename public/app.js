@@ -8,6 +8,7 @@ import { PrivateCall, audienceChanged } from './private-call.js';
 import { bindPushToTalk } from './push-to-talk.js';
 import { LocalCaptions } from './captions.js';
 import { plannedCounts, publicBoard, speakingOrder } from './board.js';
+import { roleGuide } from './role-guide.js';
 
 const $ = id => document.getElementById(id);
 const node = (tag, text, css) => {
@@ -62,7 +63,7 @@ function save(key, value) { try { if (value) sessionStorage.setItem(key, value);
 
 let mode = invite ? 'join' : 'create', state = null, socket = null, session = null;
 let activeTab = 'all', unreadChat = false, lastChatCount = 0;
-let connected = false, shown = false, micBusy = false, reconnectTimer, retry = 0, toastTimer;
+let connected = false, micBusy = false, reconnectTimer, retry = 0, toastTimer;
 let seat, roomSecret, call, pendingChannel, captureVersion = 0;
 let pendingVoice = null;
 let audienceVersion = 0, captionVersion = 0, localChat = [], moderationKey = '';
@@ -340,13 +341,14 @@ function exitRoom(eraseKey = true) {
   releaseMic();
   showWaiting(false);
   pendingLineup = null;
+  if ($('roleGuideDialog').open) $('roleGuideDialog').close();
   if ($('lineupDialog').open) $('lineupDialog').close();
   clearTimeout(reconnectTimer); retry = 0;
   if (session) save(storageKey(session.code), null);
   if (eraseKey && seat) forgetSeat(seat.id).catch(() => {});
   call?.close(); call = null; voicePins.clear(); seat = null; roomSecret = null;
   pendingChannel = null; pendingVoice = null;
-  session = null; state = null; shown = false; connected = false;
+  session = null; state = null; connected = false;
   voice.disable(); clearSound();
   const old = socket; socket = null; old?.close();
   history.replaceState(null, '', '/');
@@ -439,7 +441,6 @@ function connect(first) {
         $('reportForm').reset();
         $('reportTarget').value = '';
       }
-      if (!previous || previous.phase === 'lobby' || msg.state.phase === 'lobby') shown = false;
       const cue = sceneCue(previous, msg.state);
       state = msg.state;
       call.update(state);
@@ -571,11 +572,13 @@ function filterEditor() {
   $('noRoles').hidden = visible > 0;
 }
 for (const [id, [name]] of Object.entries(roles)) {
+  const row = node('div', undefined, 'role-field');
   const label = node('label', name + (overlays.has(id) ? '（サブ）' : ''));
   const input = node('input');
   input.type = 'number'; input.min = '0'; input.max = String(MAX_PLAYERS); input.step = '1'; input.inputMode = 'numeric';
   input.id = 'role-count-' + id; label.htmlFor = input.id;
-  label.append(input); $('roleFields').append(label); roleInputs.set(id, input);
+  row.append(label, guideButton(id, 'lineup'), input);
+  $('roleFields').append(row); roleInputs.set(id, input);
 }
 function draftCounts() {
   return Object.fromEntries([...roleInputs].filter(([id]) => availableRole(id)).map(([id, input]) => [
@@ -1187,17 +1190,83 @@ function switchNightChannel(channel) {
 $('talkChannel').onchange = e => switchNightChannel(e.target.value);
 $('voiceTalkChannel').onchange = e => switchNightChannel(e.target.value);
 
-function drawRole() {
-  $('roleCard').hidden = !state.role || state.phase === 'ended';
-  $('reveal').textContent = shown ? '役職を隠す' : '自分の役職を見る';
-  const secret = $('secret'); secret.hidden = !shown; secret.replaceChildren();
-  if (!shown || !state.role) return;
-  secret.append(node('div', roles[state.role][0], 'secret-title'), node('p', roles[state.role][1]));
-  for (const line of state.companions || []) secret.append(node('p', line));
-  for (const p of state.players.filter(p => p.id !== state.me && p.role)) {
-    secret.append(node('p', p.name + ' ― ' + roles[p.role][0]));
+function guideButton(id, source) {
+  const control = node('button', undefined, 'role-help');
+  control.type = 'button';
+  control.setAttribute('aria-label', roles[id][0] + 'の説明');
+  control.setAttribute('aria-haspopup', 'dialog');
+  control.append(svgIcon('help'));
+  control.onclick = () => openRoleGuide(id, source);
+  return control;
+}
+function lessonRows(guide, goalTitle = '勝つには') {
+  return [
+    node('dt', 'いつ、どう動く？'), node('dd', guide.play),
+    node('dt', 'たとえば'), node('dd', guide.example),
+    node('dt', goalTitle), node('dd', guide.win),
+  ];
+}
+function showGuideText(id, personal) {
+  const guide = roleGuide(id);
+  $('roleGuideDialog').dataset.role = id;
+  $('roleGuideKind').textContent = (personal ? '自分の本役職' : guide.sub ? 'サブ役職' : '本役職') + ' ／ ' + guide.group;
+  $('roleGuideTitle').textContent = guide.name;
+  $('roleGuideSummary').textContent = guide.summary;
+  $('roleLesson').replaceChildren(...lessonRows(guide, personal ? 'この本役職の勝ち方' : '勝つには'));
+}
+function openRoleGuide(id, source) {
+  const dialog = $('roleGuideDialog');
+  dialog.dataset.source = source;
+  showGuideText(id, source === 'self');
+  $('privateRoleTurn').hidden = source !== 'self';
+  $('privateRoleNotes').hidden = true;
+  $('privateRoleNotes').open = false;
+  $('roleNotes').replaceChildren();
+  $('mySubGuides').replaceChildren();
+  delete $('mySubGuides').dataset.key;
+  if (source === 'self') drawPrivateRole();
+  dialog.showModal();
+  dialog.scrollTop = 0;
+}
+function currentRoleHint() {
+  const actions = state.powers.map(p => '「' + p.label + '」');
+  if (actions.length) return '「進行」で' + actions.join('、') + 'を選べます。';
+  if (state.phase === 'vote' && state.targets.length) return state.choice
+    ? '投票先を選びました。開票前なら「進行」で変更できます。' : '夕方の投票です。「進行」で投票先を一人選んでください。';
+  if (!playerById(state.me)?.alive) return '今は脱落しています。これまでに届いた情報をここで読み返せます。';
+  if (state.phase === 'appeal' || state.phase === 'defense') return state.appealQueue[0] === state.me
+    ? '今はあなたが話す番です。話し終えたら「進行」から次の人に交代できます。' : '画面上部で発言順を確認できます。今の発言者の話を聞きましょう。';
+  if (state.phase === 'day') return '今は自由討論です。昼の発言やCO表を手掛かりに、夕方の投票先を考えましょう。';
+  return '今は自分で選ぶ行動はありません。次の場面を待ちましょう。';
+}
+function drawPrivateRole() {
+  if ($('roleGuideDialog').dataset.role !== state.role) showGuideText(state.role, true);
+  $('roleTurnText').textContent = currentRoleHint();
+  const subs = $('mySubGuides'), ids = state.knownSubRoles || [];
+  if (subs.dataset.key !== ids.join(',')) {
+    subs.dataset.key = ids.join(',');
+    subs.replaceChildren(...ids.map(id => {
+      const entry = node('details'), guide = roleGuide(id), description = node('dl', undefined, 'role-lesson');
+      description.append(...lessonRows(guide));
+      entry.append(node('summary', 'サブ役職・' + guide.name), node('p', guide.summary), description);
+      return entry;
+    }));
   }
-  for (const line of state.notes) secret.append(node('p', line));
+  const lines = [...(state.companions || []), ...state.players.filter(p => p.id !== state.me && p.role)
+    .map(p => p.name + ' ― ' + roles[p.role][0]), ...state.notes.slice().reverse()];
+  $('privateRoleNotes').hidden = !lines.length;
+  $('roleNotes').replaceChildren(...lines.map(line => node('li', line)));
+}
+function drawRole() {
+  const available = !!state.role && state.phase !== 'ended';
+  $('roleCard').hidden = !available;
+  for (const btn of document.querySelectorAll('[data-my-role]')) btn.hidden = !available;
+  const dialog = $('roleGuideDialog');
+  if (!dialog.open) return;
+  if (dialog.dataset.source === 'self') {
+    if (available) drawPrivateRole();
+    else dialog.close();
+  } else if (dialog.dataset.source === 'lineup' && !$('lineupDialog').open) dialog.close();
 }
 
 function drawSeats() {
@@ -1446,7 +1515,17 @@ $('listen').onclick = async () => {
   }
   renderVoice();
 };
-$('reveal').onclick = () => { shown = !shown; drawRole(); };
+for (const btn of document.querySelectorAll('[data-my-role]')) btn.onclick = () => {
+  if (state?.role && state.phase !== 'ended') openRoleGuide(state.role, 'self');
+};
+$('closeRoleGuide').onclick = () => $('roleGuideDialog').close();
+$('roleGoStage').onclick = () => { $('roleGuideDialog').close(); nav('stage', true); };
+$('roleGuideDialog').onclose = () => {
+  if ($('roleGuideDialog').open) return;
+  for (const id of ['roleGuideKind','roleGuideTitle','roleGuideSummary','roleLesson','roleTurnText','roleNotes','mySubGuides']) $(id).replaceChildren();
+  delete $('roleGuideDialog').dataset.role;
+  delete $('roleGuideDialog').dataset.source;
+};
 const openLeave = () => $('leaveDialog').showModal();
 $('leave').onclick = openLeave;
 $('mobileLeaveBtn').onclick = openLeave;
@@ -1485,7 +1564,9 @@ function drawGuide() {
     details.append(node('summary', group + '（' + matches.length + '）'), list);
     for (const id of matches) {
       const [name, desc] = roles[id];
-      list.append(node('dt', name + (overlays.has(id) ? '（サブ役職）' : '')), node('dd', desc));
+      const title = node('dt', name + (overlays.has(id) ? '（サブ役職）' : ''));
+      title.append(guideButton(id, 'catalog'));
+      list.append(title, node('dd', desc));
     }
     $('guide').append(details);
   }

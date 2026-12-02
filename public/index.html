@@ -47,6 +47,7 @@
 <nav id="tabs" role="tablist" aria-label="ゲーム画面"></nav>
 <div class="rail-footer">
 <div class="rail-actions">
+<button type="button" class="rail-btn" data-my-role aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>自分の役職</span></button>
 <button type="button" class="rail-btn" id="sfxToggle" aria-pressed="true"><svg class="icon" aria-hidden="true"><use id="sfxToggleIcon" href="#i-sound"/></svg><span id="sfxToggleLabel">効果音 オン</span></button>
 <button type="button" class="rail-btn" id="roomHelpBtn"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>遊び方</span></button>
 <button type="button" class="rail-btn" id="leave"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>村を退出</span></button>
@@ -59,6 +60,7 @@
 <div class="mobile-bar">
 <span class="mobile-brand"><span class="mark" aria-hidden="true">☾</span><b>月待ち村</b></span>
 <div class="mobile-actions">
+<button type="button" class="mobile-btn" data-my-role aria-haspopup="dialog" hidden>自分の役職</button>
 <button type="button" class="mobile-btn" id="mobileSfxToggle" aria-label="効果音の切り替え" aria-pressed="true"><svg class="icon" aria-hidden="true"><use id="mobileSfxIcon" href="#i-sound"/></svg></button>
 <button type="button" class="mobile-btn" id="mobileHelpBtn">遊び方</button>
 <button type="button" class="mobile-btn" id="mobileLeaveBtn">退出</button>
@@ -120,7 +122,7 @@
 
 <div class="stage-side">
 <section class="card" id="requestsCard" hidden><h2 class="section-title">入村申請</h2><p class="subtle">友達から別の連絡手段で聞いた確認番号と照合して承認してください。</p><div id="joinRequests"></div></section>
-<section class="card" id="roleCard" hidden><h2 class="section-title">あなたの役職</h2><div class="tool-row role-toggle-row"><button type="button" id="reveal" class="secondary"></button></div><div id="secret" hidden></div></section>
+<section class="card" id="roleCard" hidden><h2 class="section-title">あなたの役職</h2><div class="tool-row role-toggle-row"><button type="button" id="reveal" class="secondary" data-my-role aria-haspopup="dialog">役職と個人の結果を見る</button></div></section>
 <section class="card" id="moderationCard" hidden><h2 class="section-title">司会進行の設定</h2>
 <form id="moderationForm"><fieldset id="moderationFields"><legend class="sr">司会進行の設定</legend>
 <label for="appealMode">朝は誰から話す？</label><select id="appealMode"><option value="off">全員で自由に話し始める</option><option value="first">初日の朝だけ、一人ずつ話す</option><option value="daily">毎朝、一人ずつ話す</option></select>
@@ -226,12 +228,21 @@
 <dialog id="lineupDialog" aria-labelledby="lineupTitle">
 <form id="lineupForm" novalidate>
 <h2 id="lineupTitle">役職と人数を選ぶ</h2>
-<p class="subtle">使いたい役職に人数を入れてください。村主一人でも途中保存できます。誰に配るかは開始時に抽選します。</p>
+<p class="subtle">使いたい役職に人数を入れてください。役職名の横の「？」で、能力の使い方や勝利条件を読めます。</p>
 <label for="roleSearch">役職を探す</label><input id="roleSearch" type="search" placeholder="役職名"><label for="roleGroup">絞り込み</label><select id="roleGroup"></select>
 <div id="roleFields" class="role-fields"></div>
 <p id="noRoles" hidden>条件に合う役職がありません。</p><p id="lineupTotal" aria-live="polite"></p><p class="subtle" id="lineupHint" aria-live="polite"></p>
 <div class="tool-row"><button type="submit" id="saveLineup" class="primary">配役を保存</button><button type="button" id="cancelLineup" class="secondary">キャンセル</button><button type="button" id="clearLineup" class="ghost">全役職を0人に戻す</button></div>
 </form></dialog>
+
+<dialog id="roleGuideDialog" aria-labelledby="roleGuideTitle">
+<div class="card-head guide-heading"><div><p class="subtle" id="roleGuideKind"></p><h2 id="roleGuideTitle"></h2></div><button type="button" id="closeRoleGuide" class="secondary" autofocus>閉じる</button></div>
+<p id="roleGuideSummary"></p>
+<section id="privateRoleTurn" class="private-role-turn" hidden><h3>今できること</h3><p id="roleTurnText"></p><button type="button" class="linkbtn" id="roleGoStage">進行を開く →</button></section>
+<details id="privateRoleNotes" hidden><summary>自分に届いた情報</summary><ul id="roleNotes"></ul></details>
+<div id="mySubGuides"></div>
+<dl class="role-lesson" id="roleLesson"></dl>
+</dialog>
 
 <dialog id="verifyDialog"><div class="card-head"><h2>端末の確認番号</h2><button type="button" id="closeVerify" class="secondary">閉じる</button></div><p class="subtle">同じ参加者名の番号を、普段使っている別の連絡手段で照合できます。</p><dl id="fingerprints"></dl></dialog>
 
