@@ -29,10 +29,12 @@
 <div class="switch" id="entryTabs" aria-label="入村方法"><button id="createTab" type="button" aria-pressed="true">村をつくる</button><button id="joinTab" type="button" aria-pressed="false">村に入る</button></div>
 <form id="entryForm"><fieldset id="entryFields"><legend class="sr">村の準備と入村</legend>
 <div id="createPlan">
-<label for="createCapacity">村の定員（村主を含む）</label><select id="createCapacity" required aria-describedby="capacityHint"><option value="">定員を選ぶ</option></select>
-<p class="subtle" id="capacityHint">定員は入れる人数の上限です。空席があっても、配役と参加人数がそろえば開始できます。</p>
-<div class="entry-lineup"><button type="button" id="createLineup" class="secondary">役職と人数を選ぶ</button>
-<p class="subtle" id="createLineupSummary" aria-live="polite">配役は未設定です。村を作ったあとも変更できます。</p></div>
+<div class="entry-lineup"><h3>この村の配役</h3>
+<p id="createLineupSummary" aria-live="polite">全役職 0人</p>
+<button type="button" id="createLineup" class="secondary">役職と人数を選ぶ</button>
+<p class="subtle">空のまま村を作れます。配役は開始前ならいつでも変更できます。</p></div>
+<label for="createCapacity">村の定員（任意）</label><select id="createCapacity" aria-describedby="capacityHint"><option value="">今は決めない</option></select>
+<p class="subtle" id="capacityHint">指定しない場合は、村主を含めて20人まで入れます。</p>
 <div id="createRecommendations"></div></div>
 <label for="name">ニックネーム</label><input id="name" name="name" autocomplete="nickname" required maxlength="32" placeholder="村で呼ばれたい名前">
 <div id="createVoiceField"><label for="createVoice">村全体のボイス</label><select id="createVoice"><option value="on">オン（ボイス＋文字チャット）</option><option value="off">オフ（文字チャットのみ）</option></select></div>
@@ -110,9 +112,9 @@
 <section class="card" id="actionCard" tabindex="-1"><h2 class="section-title" id="actionTitle"></h2><p class="subtle" id="instruction"></p><div id="actionBody"></div><div id="powers"></div></section>
 <section class="card" id="lineupCard" aria-labelledby="lineupHeading" hidden>
 <div class="card-head"><h2 id="lineupHeading">この村の配役</h2><button type="button" class="linkbtn" id="browseRoles">全役職を見る</button></div>
-<label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
 <p id="plannedSeats"></p><button id="editCounts" type="button" class="primary">役職と人数を選ぶ</button>
 <div id="plannedRoles" class="planned-roles"></div>
+<label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
 <div id="lobbyRecommendations"><details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役を見る</summary>
 <label for="previewSize">何人で遊ぶ例を見る？</label><select id="previewSize"></select>
 <div id="presetComparison"></div></details></div>
@@ -218,7 +220,7 @@
 <ol class="instructions">
 <li><b>友達と集まる</b><p>一人が村全体のボイスをオンかオフにして村をつくり、招待リンクを友達に渡します。オフの村は待合室から感想戦まで文字チャットで遊びます。村主は申請者の端末の確認番号を別の連絡手段で照合して承認します。5〜20人でゲームを始められます。</p></li>
 <li><b>タブで画面を切り替える</b><p>「全体」で場面・通話席・チャット・CO表をまとめて確認し、「進行」「通話」「チャット」「CO表」から各画面を開けます。場面が切り替わるときには効果音が鳴り、夕方から夜にはオオカミの遠吠えが流れます。</p></li>
-<li><b>村を作る前に配役を決める</b><p>「村をつくる」で定員を選び、「役職と人数を選ぶ」で配役を準備します。「人数別のおすすめ配役を見る」で例を確認できます。村を作った後も、開始前なら村主が「進行」で定員と配役を変更できます。</p></li>
+<li><b>村を作って配役を組む</b><p>新しい村は全役職が0人です。「役職と人数を選ぶ」で使いたい役職にだけ人数を入れます。参加人数が決まる前に村を作り、一人で配役を途中保存できます。「人数別のおすすめ配役を見る」には参考例があります。</p></li>
 <li><b>対戦を配信する</b><p>配信ソフトでは「進行」の「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数、残り時間、座席、開票結果に加え、COの変更・撤回と占い・霊能の自己申告が新しい順に映ります。配信者は以前の履歴も開いて映せます。</p></li>
 <li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。「通話」で押している間だけ話すほか、「チャット」での手入力や自分の声の文字起こしでも参加できます。「CO表」には名乗った役職の履歴と、占い・霊能の自己申告が並びます。</p></li>
 <li><b>夕方は投票する</b><p>開票後に「進行」へ投票表が出ます。最多同票なら一度だけ決選投票を行います。村の設定によっては同票の人が一人30秒ずつ弁明します。再び同票なら処刑を見送ります。</p></li>
@@ -233,7 +235,7 @@
 <label for="roleSearch">役職を探す</label><input id="roleSearch" type="search" placeholder="役職名"><label for="roleGroup">絞り込み</label><select id="roleGroup"></select>
 <div id="roleFields" class="role-fields"></div>
 <p id="noRoles" hidden>条件に合う役職がありません。</p><p id="lineupTotal" aria-live="polite"></p><p class="subtle" id="lineupHint" aria-live="polite"></p>
-<div class="tool-row"><button type="submit" id="saveLineup" class="primary">配役を保存</button><button type="button" id="cancelLineup" class="secondary">キャンセル</button></div>
+<div class="tool-row"><button type="submit" id="saveLineup" class="primary">配役を保存</button><button type="button" id="cancelLineup" class="secondary">キャンセル</button><button type="button" id="clearLineup" class="ghost">全役職を0人に戻す</button></div>
 </form></dialog>
 
 <dialog id="verifyDialog"><div class="card-head"><h2>端末の確認番号</h2><button type="button" id="closeVerify" class="secondary">閉じる</button></div><p class="subtle">同じ参加者名の番号を、普段使っている別の連絡手段で照合できます。</p><dl id="fingerprints"></dl></dialog>

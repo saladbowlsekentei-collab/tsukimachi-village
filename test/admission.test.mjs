@@ -36,6 +36,26 @@ function memoryVillage(t) {
 
 sessionTests(memoryVillage);
 
+test('a host can leave the capacity open, save one role, and clear all roles as people arrive', async t => {
+  const server = memoryVillage(t), secret = newSecret();
+  const {ws, nonce} = await server.open();
+  const identity = await newIdentity(), endpoint = await newEndpoint(secret, '村主', identity);
+  const msg = {type:'create', name:'村主', voiceEnabled:false, counts:{}, peer:endpoint.peer, admission:endpoint.admission};
+  msg.proof = await signChallenge(identity, nonce, msg);
+  const first = waitFor(ws, m => m.state?.phase === 'lobby');
+  const owner = {ws, code:(await request(ws, msg, type('session'))).code};
+  const initial = (await first).state;
+  assert.equal(initial.capacity, 20);
+  assert.deepEqual(initial.customCounts, {});
+  await saveLineup(ws, {seer:1});
+  const arrival = waitFor(ws, m => m.state?.players.length === 2);
+  const guest = await join(server, owner, '友達', secret);
+  assert.deepEqual((await arrival).state.customCounts, {seer:1});
+  const cleared = waitFor(guest.ws, m => m.state && Object.keys(m.state.customCounts).length === 0);
+  await saveLineup(ws, {});
+  assert.equal((await cleared).state.players.length, 2);
+});
+
 test('the signed creation plan arrives in the first state; changing capacity enforces admission immediately',async t=>{
   const server=memoryVillage(t), secret=newSecret(), {ws,nonce}=await server.open();
   const identity=await newIdentity(), endpoint=await newEndpoint(secret,'村主',identity);

@@ -174,7 +174,7 @@ export function drawBoard(root, board) {
   parts.push(roster);
   const deck = element('div', 'board-deck');
   deck.append(element('b', '', lobby ? '予定の配役' : '開始配役'));
-  if (!board.lineup.length) deck.append(element('span', '', '未設定'));
+  if (!board.lineup.length) deck.append(element('span', '', '全役職 0人'));
   for (const role of board.lineup) deck.append(element('span', '', role));
   parts.push(deck);
   root.replaceChildren(...parts);
