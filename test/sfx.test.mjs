@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import test from 'node:test';
 import { Writable } from 'node:stream';
 import { act, addPlayer, advance, newRoom, view } from '../game.mjs';
@@ -294,4 +295,37 @@ test('server serves /sfx.js under strict CSP and HTML matches all app.js IDs and
   for (const icon of ['grid', 'stage', 'voice', 'chat', 'co']) {
     assert(symbols.has('i-' + icon), `Missing tab SVG symbol #i-${icon}`);
   }
+});
+
+test('returning from another app clears unanswered lobby requests exactly like a dropped connection', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const source = name => app.match(new RegExp('^function ' + name + '\\(\\) \\{\\n[\\s\\S]*?\\n\\}', 'm'))?.[0];
+  assert(source('dropConnection') && source('reconnectOnReturn'));
+  assert.match(app, /ws\.onclose = e => \{\n    if \(ws !== socket\) return;\n    dropConnection\(\);/);
+  const calls = [], log = name => () => { calls.push(name); };
+  const box = vm.createContext({
+    calls, clearTimeout: log('clearTimeout'), clearPrivateChats: log('clearPrivateChats'), publishBoard: log('publishBoard'),
+    releaseMic: log('releaseMic'), clearSound: log('clearSound'), render: log('render'),
+    captions: { discard: log('captions.discard') }, voice: { disable: log('voice.disable') }, call: { close: log('call.close') },
+    connect: first => { calls.push('connect:' + first.type + ':' + first.code); box.socket = { close: log('next.close') }; },
+  });
+  // The host changed the room voice and saved a lineup on a connection that had silently died.
+  vm.runInContext(`
+    var pendingLineup = { seer: 1 }, pendingVoice = false, pendingChannel = { channel: 'wolves', turn: 3 };
+    var connected = true, audienceVersion = 0, boardKey = 'old', refreshTimer = 7;
+    var localChat = [{ scope: 'day' }, { scope: 'lobby' }], state = {}, session = { code: 'TEST23', token: 't', name: '村主' };
+    var socket = { close() { calls.push('previous.close'); } };
+    ${source('dropConnection')}
+    ${source('reconnectOnReturn')}
+    reconnectOnReturn();
+  `, box);
+  assert.equal(box.pendingLineup, null);
+  assert.equal(box.pendingVoice, null);
+  assert.equal(box.pendingChannel, null);
+  assert.equal(box.connected, false);
+  assert.equal(box.localChat.length, 1);
+  const at = name => calls.indexOf(name);
+  for (const name of ['clearPrivateChats', 'render', 'connect:resume:TEST23', 'previous.close']) assert(at(name) >= 0, name);
+  assert(at('clearPrivateChats') < at('render') && at('render') < at('connect:resume:TEST23') && at('connect:resume:TEST23') < at('previous.close'));
+  assert(!calls.includes('next.close'));
 });

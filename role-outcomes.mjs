@@ -1,4 +1,4 @@
-import {announce, giveReading, byId, change, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
+import {announce, giveReading, byId, change, devotedTo, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
 
 const compulsory=new Set(['後追い','突然死','退出']);
 export function expireUnused(r,players) {
@@ -9,7 +9,7 @@ export function die(r,p,cause,forced=false) {
   const inevitable=compulsory.has(cause);
   if(!forced && !inevitable) {
     if(p.role==='人狼王' && live(r).some(o=>o.role!=='人狼王' && wolf(o)))return false;
-    const lover=live(r).find(o=>o.role==='純愛者' && o.fx.love===p.id);
+    const lover=devotedTo(live(r),p);
     if(lover && !['処刑','投票の衝撃','遅延した襲撃'].includes(cause)){die(r,lover,'身代わり',true);return false;}
     if(enabled(r,p) && (p.fx.shrineThrough>r.day || p.fx.shrineThrough===r.day && r.phase!=='night'))return false;
     if(p.fx.holy && !r.elderLost && !(r.phase==='night' && r.curseDay===r.day)){delete p.fx.holy;return false;}
@@ -48,6 +48,7 @@ export function settle(r) {
       if(p.role==='ギャンブル狼' && !live(r).some(o=>o.role==='ギャンブル狼'))r.banked=0;
       for(const spirit of live(r).filter(o=>o.role==='生霊' && o.fx.spirit===p.id && enabled(r,o))){
         inheritRole(r,spirit,p);
+        if(p.role==='悪女' && p.fx.partners.length)die(r,spirit,'後追い');
       }
       if(p.role==='女王' && !r.elderLost && !live(r).some(o=>o.role==='女王')){
         const heir=live(r).filter(o=>o.role==='プリンセス' && enabled(r,o));
@@ -105,7 +106,7 @@ export function winners(r,side) {
       case 'サンタ':case '赤鼻のトナカイ':win=!!f.departed;break;
       case '殉教者':win=!p.alive && !['突然死','退出'].includes(f.cause);break;
       case 'てるてる坊主':win=f.cause==='処刑';break;
-      case 'ぶた男':win=['人狼の襲撃','ゾンビの襲撃','狐の襲撃'].includes(f.cause);break;
+      case 'ぶた男':win=f.cause==='人狼の襲撃';break;
       case 'コウモリ男':win=p.alive;break;
       case '復讐者':win=p.alive && !!f.enemy && !byId(r,f.enemy)?.alive;break;
       case '天邪鬼':win=!['市民陣営','全滅'].includes(side);break;

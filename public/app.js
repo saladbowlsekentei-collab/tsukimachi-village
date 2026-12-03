@@ -389,6 +389,19 @@ function finishRequest(message) {
   notice(message);
 }
 
+// 接続が無くなった時の後始末。回線が切れた時（onclose）と、別のアプリから戻って接続を
+// 張り直す時（reconnectOnReturn）の両方で使う。張り直しでは socket を先に入れ替えるので、
+// 古い接続の onclose は何もせずに終わる。返事待ちの印をここで外さないと、
+// 「ゲームを始める」が出ない・配役の画面を閉じられないまま残る。
+function dropConnection() {
+  clearTimeout(refreshTimer);
+  pendingLineup = null;
+  pendingChannel = null; pendingVoice = null;
+  clearPrivateChats();
+  audienceVersion++; captions.discard(); localChat = localChat.filter(m => m.scope === 'day');
+  connected = false; boardKey = ''; publishBoard(); releaseMic(); voice.disable(); clearSound(); call?.close();
+}
+
 function connect(first) {
   clearTimeout(reconnectTimer);
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live');
@@ -482,12 +495,7 @@ function connect(first) {
   };
   ws.onclose = e => {
     if (ws !== socket) return;
-    clearTimeout(refreshTimer);
-    pendingLineup = null;
-    pendingChannel = null; pendingVoice = null;
-    clearPrivateChats();
-    audienceVersion++; captions.discard(); localChat = localChat.filter(m => m.scope === 'day');
-    connected = false; boardKey = ''; publishBoard(); releaseMic(); voice.disable(); clearSound(); call?.close();
+    dropConnection();
     if (e.code === 4001) { exitRoom(false); notice('別の画面で村に復帰しました。'); return; }
     if (e.code === 1008) {
       exitRoom();
@@ -553,7 +561,7 @@ function previewModeration() {
   const night = [draft.afterlifeChat && '文字チャット', state.voiceEnabled !== false && draft.afterlifeVoice && 'ボイス通話'].filter(Boolean);
   const lines = [morning, '昼は' + draft.discussion + '分、投票は100秒、夜は120秒です。',
     '最多同票なら一人30秒の弁明後に決選投票し、それでも決まらなければ候補から抽選します。',
-    draft.powerTimeout ? '能力の入力が時間切れなら突然死します。投票中に能力がある人は、その能力も選んでください。人狼の噛み先は仲間の1票で行動済みです。村主の時間カットでは突然死しません。' : '能力の入力が時間切れでも、それだけで脱落することはありません。',
+    draft.powerTimeout ? '毎晩の占い・護衛・襲撃のように毎回選ぶ能力を、選ばないまま時間切れになると突然死します。一度きりの能力や、使うかどうかを選べる能力は対象外です。投票の代わりに使う能力は、ふつうに投票しても行動済みです。人狼の噛み先は仲間の1票で行動済みです。村主の時間カットでは突然死しません。' : '能力の入力が時間切れでも、それだけで脱落することはありません。',
     night.length ? '夜の脱落者同士は' + night.join('と') + 'が使えます。' : '夜の脱落者同士の会話はお休みです。'];
   const preview = $('moderationPreview');
   if (preview.textContent !== lines.join('')) preview.replaceChildren(...lines.map(line => node('li', line)));
@@ -771,14 +779,19 @@ function planProblem(counts, capacity, players) {
   if (capacity && seatsIn(counts) > capacity) return 'この配役で始めるには定員を' + seatsIn(counts) + '人以上にするか、本役職を減らしてください。';
   return customProblem(counts, players);
 }
-function lobbyStartHint() {
+function lobbyLineupIssue() {
   const counts = plannedCounts(state);
   if (!Object.values(counts).some(n => n > 0)) return state.me === state.host
     ? '今は全役職が0人です。使いたい役職から選んでください。'
     : '今は全役職が0人です。村主が開始前に配役を決められます。';
-  const issue = planProblem(counts, state.capacity, state.players.length);
+  return planProblem(counts, state.capacity, state.players.length);
+}
+const awaySeats = () => state.players.filter(p => !p.connected);
+function lobbyStartHint() {
+  const issue = lobbyLineupIssue();
   if (issue) return issue;
-  return state.players.some(p => !p.connected) ? '離席中の参加者の復帰を待っています。' : '';
+  if (!awaySeats().length) return '';
+  return '離席中の参加者の復帰を待っています。' + (state.me === state.host ? '戻らない時は「進行」で席を外せます。' : '');
 }
 
 function drawOverviewAlert() {
@@ -797,6 +810,7 @@ function drawOverviewAlert() {
     actions.append(button('招待リンクをコピー', () => copyInvite(actions), 'secondary'));
     if (pending) actions.append(button('申請を確認 →', () => nav('stage', true), 'primary'));
     else if (host && !waiting && pendingVoice === null) actions.append(button('ゲームを始める', () => send('start'), 'primary'));
+    else if (host && !lobbyLineupIssue() && awaySeats().length) actions.append(button('離席中の席を確認 →', () => nav('stage', true), 'primary'));
     else if (host) actions.append(button('役職と人数を選ぶ', editLineup, 'primary'));
     else actions.append(button('配役・設定へ →', () => nav('stage', true), 'secondary'));
     box.append(text, actions);
@@ -877,6 +891,13 @@ function drawAction() {
     const waiting = lobbyStartHint();
     if (host) actions.append(button('ゲームを始める', () => send('start'), 'primary', !!waiting || pendingVoice !== null));
     body.append(actions, node('p', waiting || (host ? '全員がそろったら開始してください。' : '村主の開始を待っています。'), 'subtle'));
+    // タブを閉じた人は同じ席に戻れないので、村主が待合室で離席中の席を外せる。
+    if (host) for (const p of awaySeats()) {
+      const away = node('div', undefined, 'tool-row');
+      away.append(node('span', p.name + 'さんは離席中です。'), button(p.name + 'さんの席を外す', () => send('unseat', { target: p.id }), 'secondary'));
+      body.append(away);
+    }
+    if (host && awaySeats().length) body.append(node('p', '席を外すと、残りの人で始められます。外した人は招待リンクからもう一度入村できます。', 'subtle'));
   } else if (state.phase === 'ended') {
     title.textContent = state.winner === '全滅' ? '村は全滅しました' : state.winner + 'の勝利';
     desc.textContent = (state.voiceEnabled === false ? '全員で文字チャットができます。' : '全員で通話できます。') + '通話席に役職、感想戦に各日の出来事が出ます。';
@@ -1851,8 +1872,12 @@ function drawVillageUpdates() {
   $('packBallots').hidden = !ballots.length;
   $('packBallots').textContent = ballots.length ? '仲間の噛み先　' + ballots.map(v => seatName(v.from) + ' → ' + v.targets.map(seatName).join('・')).join(' ／ ') : '';
   $('timeoutHint').hidden = !state.powerRequired;
+  // 突然死の対象は毎回選ぶ能力だけ。投票の代わりに使う能力（貯票・封印）は、投票でも行動済みになる。
+  const due = state.powers.filter(p => !p.optional);
   $('timeoutHint').textContent = 'この村では、能力を選ばず時間切れになると突然死します。' +
-    (state.powers.some(p=>p.id==='bankVote') ? '投票するか、票を貯めてください。' : state.phase === 'vote' ? '投票中に使える役職の能力を選んでください。' : state.pack?.length && state.phase === 'night' ? '仲間の噛み先の投票も有効です。' : '');
+    (state.powers.some(p=>p.id==='bankVote') ? '投票するか、票を貯めてください。'
+      : state.phase === 'vote' ? (due.length && due.every(p => p.slot === 'main') ? '投票するか、「' + due[0].label + '」を選んでください。' : '投票とは別に、役職の能力も選んでください。')
+      : state.pack?.length && state.phase === 'night' ? '仲間の噛み先の投票も有効です。' : '');
 }
 
 $('finishMySpeech').onclick = () => send('nextSpeaker');
@@ -2043,7 +2068,7 @@ function refreshOnReturn() {
 }
 function reconnectOnReturn() {
   const previous = socket;
-  connected = false; releaseMic(); clearSound(); call?.close();
+  dropConnection();
   if (state) render();
   connect({type:'resume', ...session});
   previous?.close();

@@ -486,6 +486,23 @@ test('lobby rules stay fixed through recap and hide individual ballots on every 
   action(r,h,'again');assert.equal(r.moderation.showVotes,false);
 });
 
+test('a host can unseat a lobby seat that will not return, then start with the people present',()=>{
+  const r=roomOf(6), [host,guest,gone]=r.players;
+  action(r,host,'preset',{preset:'custom',counts:roleCounts(lineup(5,'standard'))});
+  gone.connected=false;
+  assert.throws(()=>action(r,host,'start'),/全員が接続/);
+  assert.throws(()=>action(r,guest,'unseat',{target:gone.id}),/村主/);
+  assert.throws(()=>action(r,host,'unseat',{target:guest.id}),/接続中/);
+  for(const target of [host.id,99,undefined])assert.throws(()=>action(r,host,'unseat',{target}),/外す席/);
+  assert.equal(r.players.length,6);
+  action(r,host,'unseat',{target:gone.id});
+  assert(gone.left);assert.deepEqual(r.players.map(p=>p.id),[1,2,4,5,6]);assert.equal(r.host,host.id);
+  action(r,host,'start');assert.notEqual(r.phase,'lobby');
+  guest.connected=false;
+  assert.throws(()=>action(r,host,'unseat',{target:guest.id}));
+  assert(guest.alive && !guest.left);assert.equal(r.players.length,5);
+});
+
 test('natural ability deadlines distinguish skipped, unavailable, passive and shared wolf actions',()=>{
   const r=fixture(['wolf','wolf','seer','guard','medium','citizen','暗殺者','citizen','citizen','citizen']);
   const [w,mate,seer,guard,medium,prey,assassin]=r.players;

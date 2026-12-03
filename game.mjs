@@ -1,5 +1,5 @@
 import {draftProblem, faction, lineup, MAX_PLAYERS, presets, roleCounts, roles} from './public/rules.js';
-import {announce, byId, canHear, change, channel, cityMember, companions, enabled, factionChats, firstReadings, fresh, giveReading, groups, initialize, known, knownSubRoles, live, nameOf, note, packMember, pick, remember, selfRole, suppressed, team, tell, wolf} from './role-world.mjs';
+import {announce, byId, canHear, change, channel, cityMember, companions, devotedTo, enabled, factionChats, firstReadings, fresh, giveReading, groups, initialize, known, knownSubRoles, live, nameOf, note, packMember, pick, remember, selfRole, suppressed, team, tell, wolf} from './role-world.mjs';
 import {actions, allMoves, ballot, openingActions, owesPower, readyVote, setMove, votePower} from './role-actions.mjs';
 import {die, execute, expireUnused, settle, winners, winningSide} from './role-outcomes.mjs';
 import {completeSoberChoices, depart, morning, night, opening} from './role-night.mjs';
@@ -11,7 +11,7 @@ const publicSpeech = phase => phase==='day'||speakingTurn(phase);
 export const minimum = preset => preset === 'fox' ? 7 : 5;
 function roundData(){
   return {winner:'',victors:[],choices:new Map(),moves:new Map(),runoff:[],log:[],pending:[],deaths:[],
-    executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],enemyBallots:[],abstain:[],continuation:null,resume:null,
+    executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],enemyBallots:[],continuation:null,resume:null,
     appealQueue:[],chat:[],chatSerial:0,votes:[],reports:[],recap:[],news:[],extensionsUsed:0};
 }
 function checkCapacity(capacity, occupied = 0) {
@@ -99,7 +99,7 @@ function after(r,next,now) {
   }
 }
 export function targets(r,p) {
-  if(r.phase==='vote' && ballot(r,p) && !r.abstain.includes(p.id))return live(r).filter(o=>o!==p && (!r.runoff.length||r.runoff.includes(o.id)));
+  if(r.phase==='vote' && ballot(r,p))return live(r).filter(o=>o!==p && (!r.runoff.length||r.runoff.includes(o.id)));
   if(r.phase!=='night')return [];
   const opt=actions(r,p).find(a=>a.slot==='main'&&a.min===1&&a.max===1);
   return opt?opt.targets.map(id=>byId(r,id)):[];
@@ -123,7 +123,7 @@ function resolveVote(r,now) {
     if(!o)continue;
     const n=votePower(r,p);
     if(p.role==='心眼の人狼' && enabled(r,p) && n===1)insightVotes.push([p,o]);
-    p.fx.stock=0;
+    if(!r.runoff.length)p.fx.stock=0;
     if(n)counts.set(o.id,(counts.get(o.id)||0)+n);
     if(n && team(p)!=='市民陣営')noncityVotes.add(o.id);
   }
@@ -141,7 +141,7 @@ function resolveVote(r,now) {
   r.votes.push(round);
   if(r.votes.length>100)r.votes.shift();
   if(tied.length>1 && !r.runoff.length){
-    r.runoff=tied;r.ballotExtras=extras;r.enemyBallots=[...noncityVotes];r.abstain=extras.filter(m=>m.id!=='disguise').map(m=>m.actor);
+    r.runoff=tied;r.ballotExtras=extras;r.enemyBallots=[...noncityVotes];
     round.result='同票で決選へ：'+tied.map(id=>byId(r,id).name).join('、');
     note(r,round.result);remember(r,round.result);announce(r,round.result);
     r.appealQueue=[...tied].sort((a,b)=>a-b);
@@ -160,7 +160,11 @@ function resolveVote(r,now) {
   round.result=(lottery?'抽選の結果、':'')+(r.executed?byId(r,r.executed).name+' が処刑されました。':chosen?'処刑による脱落はありませんでした。':'処刑を見送りました。');
   remember(r,(round.runoff?'決選投票：':'通常投票：')+round.result);
   for(const p of live(r)){
-    if(p.fx.word&&!p.fx.spoken)die(r,p,'突然死');
+    if(p.fx.word&&!p.fx.spoken){
+      const lover=devotedTo(live(r),p);
+      if(lover)die(r,lover,'身代わり',true);
+      else die(r,p,'突然死');
+    }
     else if(p.role==='チキン' && !suppressed(r,p) && noncityVotes.has(p.id))die(r,p,'投票の衝撃');
   }
   settle(r);
@@ -170,14 +174,14 @@ function resolveVote(r,now) {
       case 'disguise':o.fx.disguise=p.role==='狼少年'?'wolf':'citizen';o.fx.disguiseDay=r.day;break;
       case 'bankVote':p.fx.stock=Math.min(8,p.fx.stock+1);break;
       case 'seal':
-        if(o.alive && !wolf(o) && actions({...r,phase:'night'},o).length){o.fx.sealed=r.day;tell(o,'今夜は能力を封じられました。');}
+        if(o.alive && !wolf(o) && o.role!=='復讐者' && actions({...r,phase:'night'},o).length){o.fx.sealed=r.day;tell(o,'今夜は能力を封じられました。');}
         break;
       case 'convert':
         p.fx.used.convert=true;
         if(o.alive){if(faction(o.role)==='市民陣営'){change(o,'traitor');tell(p,o.name+' は狂人になりました。');}else die(r,p,'誘惑失敗');}break;
     }
   }
-  r.runoff=[];r.abstain=[];r.ballotExtras=[];r.enemyBallots=[];after(r,'night',now);
+  r.runoff=[];r.ballotExtras=[];r.enemyBallots=[];after(r,'night',now);
 }
 function judgment(r,p,id,now){
   const index=r.pending.findIndex(q=>q.actor===p.id);
@@ -234,7 +238,7 @@ function forceScene(r,target,now) {
     r.executed=null;
     announce(r,'村主が夜に進めました。処刑はありません。');
   }
-  r.runoff=[];r.ballotExtras=[];r.enemyBallots=[];r.abstain=[];r.appealQueue=[];
+  r.runoff=[];r.ballotExtras=[];r.enemyBallots=[];r.appealQueue=[];
   phase(r,target,now);
   after(r,'hold',now);
 }
@@ -329,6 +333,14 @@ export function act(room,p,msg,now) {
   if(msg.type==='scene')return forceScene(room,msg.phase,now);
   if(msg.type==='extend' && room.phase==='day' && room.day<=2 && room.extensionsUsed<room.moderation.extensions){
     room.extensionsUsed++;room.deadline+=60_000;return;
+  }
+  // 退出を押さずにタブを閉じた人は同じ席に戻れない。待合室では村主がその席を外して始められる。
+  if (msg.type === 'unseat' && room.phase === 'lobby') {
+    const target = byId(room, msg.target);
+    if (!target || target === p) throw Error('外す席を確認してください。');
+    if (target.connected) throw Error('接続中の参加者の席は外せません。');
+    leave(room, target, now);
+    return;
   }
   if (msg.type === 'capacity' && room.phase === 'lobby') {
     checkCapacity(msg.capacity, room.players.length);

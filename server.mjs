@@ -239,7 +239,7 @@ export function attachVillageSessions(wss) {
         const oldListeners = msg.type==='talkChannel' ? room.players.filter(p=>canHear(room,player,p,'text')) : [];
         const oldPlayers = room.players;
         act(room, player, msg, now);
-        if (msg.type === 'again') {
+        if (msg.type === 'again' || msg.type === 'unseat') {
           for (const previous of oldPlayers) {
             if (!room.players.includes(previous)) sessions.delete(previous.token);
           }

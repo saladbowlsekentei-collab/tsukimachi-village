@@ -1,5 +1,5 @@
 import {allMoves,actions,openingActions} from './role-actions.mjs';
-import {announce,giveReading,byId,change,cityMember,drunk,enabled,fox,has,inheritRole,live,mediumLine,nameOf,note,pair,parentFox,pick,reading,remember,shuffled,suppressed,tell,wolf,zombie} from './role-world.mjs';
+import {announce,giveReading,byId,change,cityMember,devotedTo,drunk,enabled,fox,has,inheritRole,live,livingOwner,mediumLine,nameOf,note,pair,parentFox,pick,reading,remember,shuffled,suppressed,tell,wolf,zombie} from './role-world.mjs';
 import {die,expireUnused,settle} from './role-outcomes.mjs';
 
 function reportFallen(r) {
@@ -146,7 +146,7 @@ export function night(r,missed=[]){
   const loved=new Set(atStart.filter(p=>p.role==='激愛女').map(p=>p.fx.love));
   const triggered=new Set(), stopped=new Set();
   const survivesPsycho=p=>p.fx.holy&&!r.elderLost&&r.curseDay!==r.day || p.fx.shrineThrough>r.day ||
-    atStart.some(other=>other.role==='純愛者' && other.fx.love===p.id);
+    devotedTo(atStart,p);
   const touch=(p,o,move)=>{
     const armed=bombs.filter(b=>b!==move && target(b)===o);
     for(const bomb of armed)triggered.add(bomb);
@@ -161,10 +161,17 @@ export function night(r,missed=[]){
     const p=actor(m);
     if(m.id==='double'||p.role==='魔法少女')used(m);
     p.fx.guarded=m.ids[0];
+    const trapped=m.ids.filter(id=>traps.has(id));
+    if(trapped.length){
+      kill(p,'罠');
+      for(const id of trapped){
+        traps.get(id).fx.failedTrap=r.day;
+        remember(r,'護衛失敗（罠）：'+p.name+' → '+byId(r,id).name);
+      }
+      continue;
+    }
     for(const id of m.ids) {
-      const protection=p.name+' → '+byId(r,id).name;
-      if(traps.has(id)){remember(r,'護衛失敗（罠）：'+protection);kill(p,'罠');traps.get(id).fx.failedTrap=r.day;continue;}
-      remember(r,'護衛：'+protection);
+      remember(r,'護衛：'+p.name+' → '+byId(r,id).name);
       protectedIds.add(id);
     }
   }
@@ -172,8 +179,10 @@ export function night(r,missed=[]){
   for(const m of of('inject')){const id=target(m).id;injections.set(id,(injections.get(id)||0)+1);protectedIds.add(id);remember(r,'注射で護衛：'+actor(m).name+' → '+target(m).name);}
   for(const [id,n] of injections){const o=byId(r,id);if(n>1||o.fx.lastInjection===r.day-1)kill(o,'注射');o.fx.lastInjection=r.day;}
   for(const p of atStart.filter(p=>p.role==='迷惑な狩人' && !guards.some(m=>m.actor===p.id)))delete p.fx.guarded;
-  for(const p of atStart.filter(p=>p.role==='番犬' && enabled(r,p)&&p.fx.owner)){
-    protectedIds.add(p.fx.owner);remember(r,'番犬の護衛：'+p.name+' → '+byId(r,p.fx.owner).name);
+  for(const p of atStart.filter(p=>p.role==='番犬' && enabled(r,p))){
+    const owner=livingOwner(r,p);
+    if(!owner)continue;
+    protectedIds.add(owner.id);remember(r,'番犬の護衛：'+p.name+' → '+owner.name);
   }
   for(const m of visits)for(const id of m.ids){
     if(!touch(actor(m),byId(r,id),m))stopped.add(m);
@@ -241,7 +250,7 @@ export function night(r,missed=[]){
     used(m);if(m.id==='greedy' && blocked.has(m.actor))continue;
     strikes.push([actor(m),target(m),m.id==='greedy'?'人狼の襲撃':m.id==='foxAttack'?'狐の襲撃':'ゾンビの襲撃',false]);
   }
-  const packTargets=new Set(), attackVisits=[];
+  const packTargets=new Set(), attackVisits=[], endured=new Set();
   if(!strikes.some(([, ,cause])=>cause==='人狼の襲撃'))remember(r,'人狼の襲撃なし');
   for(const [attacker,intended,cause,sacrifice] of strikes){
     const packHit=cause==='人狼の襲撃',pierce=sacrifice || (attacker.role==='窮地の人狼' && wolves.length===1);
@@ -250,6 +259,7 @@ export function night(r,missed=[]){
     attackVisits.push({actor:attacker.id,id:packHit?'attack':cause==='狐の襲撃'?'foxAttack':'zAttack',ids:[intended.id]});
     remember(r,cause+'：'+attacker.name+' → '+intended.name);
     if(packHit)for(const w of wolves.filter(w=>w.role==='賢狼' && !drunk(w)))giveReading(w,'襲撃先 '+intended.name+' は'+nameOf(intended.role)+'です。');
+    if(packHit && intended.role==='一匹狼')continue;
     if(intended.role==='チキン' && !suppressed(r,intended)){
       for(const bomb of bombs)if(target(bomb)===intended)triggered.add(bomb);
       kill(intended,cause,true);continue;
@@ -258,18 +268,22 @@ export function night(r,missed=[]){
     const o=intended;
     const substitute=atStart.find(p=>(p.role==='奴隷' && p.fx.noble===o.id && !suppressed(r,o))||
       (p.role==='赤鼻のトナカイ'&&o.role==='サンタ')||(p.role==='囁くゾンビ博士'&&zombie(o))) ||
-      atStart.find(p=>p.role==='純愛者' && p.fx.love===o.id);
+      devotedTo(atStart,o);
     if(substitute){kill(substitute,'身代わり',true);continue;}
     const trap=traps.get(o.id),escaping=escape.some(m=>m.actor===o.id);
     const guarded=protectedIds.has(o.id)||(trap && trap.fx.failedTrap!==r.day);
     const resistant=packHit && parentFox(o) && o.fx.mutated!==r.day;
-    const holyShield=(o.fx.holy&&!r.elderLost&&r.curseDay!==r.day)||o.fx.shrineThrough>r.day;
+    const holy=o.fx.holy && !r.elderLost && r.curseDay!==r.day;
+    const holyShield=holy || o.fx.shrineThrough>r.day;
     const delayed=o.role==='鉄の女' && !suppressed(r,o);
     const elder=o.role==='長老' && !suppressed(r,o) && !o.fx.used.endure;
     const protectedTarget=guarded||escaping||resistant||elder;
     if(protectedTarget && !pierce){
-      if(guarded)remember(r,'護衛・罠で襲撃を阻止：'+o.name);
-      if(!guarded&&!escaping&&elder)o.fx.used.endure=true;
+      if(guarded){
+        remember(r,'護衛・罠で襲撃を阻止：'+o.name);
+        if(holy)delete o.fx.holy;
+      }
+      if(!guarded&&!escaping&&elder)endured.add(o);
       if(trap && trap.fx.failedTrap!==r.day)kill(attacker,'罠');
       continue;
     }
@@ -279,6 +293,8 @@ export function night(r,missed=[]){
     if(packHit&&o.role==='赤ずきん'&&enabled(r,o)&&!o.fx.used.hood){sleeping.push([o,cost]);continue;}
     kill(o,cause,pierce,cost);
   }
+  // 同じ夜に集中した通常の襲撃は、長老にとって一度の襲撃になる。
+  for(const elder of endured)elder.fx.used.endure=true;
   for(const m of bombs)if(!triggered.has(m))kill(actor(m),'爆弾');
   expireUnused(r,missed);
   for(const p of dueTonight)kill(p,'遅延した襲撃');

@@ -1,4 +1,4 @@
-import {byId, drunk, enabled, known, live, packMember, suppressed, wolf} from './role-world.mjs';
+import {byId, drunk, enabled, known, live, livingOwner, packMember, suppressed, wolf} from './role-world.mjs';
 
 export const openingActions={
   '怪盗':['steal','盗む'], '番犬':['owner','飼い主にする'], '生霊':['spirit','取り憑く'],
@@ -15,12 +15,19 @@ const nightActions={
   '背徳の呪術師':['hex','呪いをかける'],'ゾンビ':['infect','感染させる'],'襲撃のゾンビ':['infect','感染させる'],
   'サンタ':['gift','贈る'],'復讐者':['enemy','仇敵を指名する',1],
 };
+// 使うかどうかを本人が決める能力。回数に限りがある物（一度きりの能力・魔女の薬・マッチ）と、
+// 番犬の噛みつき・変異狐の変異・襲撃の見送りと貯蓄。「能力未使用の突然死」はこれらを数えない。
+// ここに無い能力は、毎回選ぶ物として数える。
+const optionalPowers=new Set(['edict','swap','convert','holy','kill','shrine','deadRead','knight','bomb','foxAttack','enemy',
+  'mutate','poison','revive','medium','biteOwner','double','match','spare','stockAttack','greedy','pierce','sleep','zAttack']);
 export const allMoves = r => [...r.moves.values()].flatMap(slots=>Object.values(slots));
 export function actions(r,p){
   const result=[], alive=live(r), others=alive.filter(o=>o!==p), dead=r.players.filter(o=>!o.alive&&!o.left && !o.fx.departed);
   function add(id,label,pool=others,max=1,slot='main',min=max) {
     if(pool.length<min)return;
-    result.push({id,label,targets:pool.map(o=>o.id),min,max:Math.min(max,pool.length),slot});
+    // 魔法少女の占い・護衛・霊能は各一度きりなので、同じ名前の毎晩の能力と分ける。
+    const optional=optionalPowers.has(id)||p.role==='魔法少女';
+    result.push({id,label,targets:pool.map(o=>o.id),min,max:Math.min(max,pool.length),slot,...(optional?{optional}:{})});
   }
   if(p.left)return result;
   if(r.phase==='judgment'){
@@ -77,7 +84,10 @@ export function actions(r,p){
     if(!f.used.guard)add('guard','護衛を使う');
     if(!f.used.medium && r.executed)add('medium','霊能を使う',[],0);
   }
-  if(p.role==='番犬' && byId(r,f.owner)?.alive)add('biteOwner','飼い主を噛む',[byId(r,f.owner)]);
+  if(p.role==='番犬'){
+    const owner=livingOwner(r,p);
+    if(owner)add('biteOwner','飼い主を噛む',[owner]);
+  }
   if(p.role==='二丁拳銃' && !f.used.double)add('double','二人を護衛する',others,2);
   if(p.role==='マッチ売り' && f.matches>0)add('match','マッチを使う',others,f.matches,'main',1);
   if(p.role==='襲撃のゾンビ' && !f.used.zAttack)add('zAttack','追加で襲撃する',others,1,'extra');
@@ -92,8 +102,13 @@ export function setMove(r,p,id,ids) {
   return slots[option.slot];
 }
 export function owesPower(r,p,options) {
-  if(!r.moderation.powerTimeout || !p.alive || !options.length || Object.keys(r.moves.get(p.id)||{}).length)return false;
-  if(r.phase==='vote' && options.some(a=>a.id==='bankVote') && byId(r,r.choices.get(p.id))?.alive)return false;
+  if(!r.moderation.powerTimeout || !p.alive)return false;
+  const slots=r.moves.get(p.id);
+  const due=options.filter(a=>!a.optional && !slots?.[a.slot]);
+  // 仮死は襲撃を休む選択。追加襲撃だけでは通常の襲撃・感染を選んだことにはならない。
+  if(!due.length || slots?.extra?.id==='sleep')return false;
+  // 貯票・封印のように投票の代わりに使う能力は、有効な投票でも行動済み。変装は投票と別に選ぶ。
+  if(r.phase==='vote' && due.every(a=>a.slot==='main') && byId(r,r.choices.get(p.id))?.alive)return false;
   if(r.phase==='night' && packMember(r,p)){
     return !r.players.some(other=>{
       const move=r.moves.get(other.id)?.main;
@@ -104,12 +119,13 @@ export function owesPower(r,p,options) {
 }
 export function readyVote(r,p){
   if(r.moderation.powerTimeout && owesPower(r,p,actions(r,p)))return false;
-  return r.abstain.includes(p.id)||r.choices.has(p.id)||!!r.moves.get(p.id)?.main || !r.players.some(o=>o.alive&&o!==p&&(!r.runoff.length||r.runoff.includes(o.id)));
+  return r.choices.has(p.id)||!!r.moves.get(p.id)?.main || !r.players.some(o=>o.alive&&o!==p&&(!r.runoff.length||r.runoff.includes(o.id)));
 }
 export const ballot = (r,p) => !p.left && (p.alive || (p.fx.graveVote && !drunk(p) && !r.elderLost));
 export function votePower(r,p) {
   const natural=p.role==='市長' && !suppressed(r,p)?2:1;
   const boosted=p.fx.blessDay===r.day?(hasPlague(p)?3:2):0;
-  return Math.max(boosted,Math.max(0,natural+(p.fx.stock||0)-(hasPlague(p)?1:0)));
+  const stock=r.runoff.length?0:(p.fx.stock||0);
+  return Math.max(boosted,Math.max(0,natural+stock-(hasPlague(p)?1:0)));
 }
 const hasPlague=p=>p.fx.subs.includes('疫病神');

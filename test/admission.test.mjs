@@ -235,6 +235,34 @@ test('starting a match clears outstanding applications and closing the last seat
   await closed;
 });
 
+test('a host unseats a lobby seat whose tab was closed; its key expires and the same name can apply again',async t=>{
+  const server=memoryVillage(t),secret=newSecret();
+  const host=await login(server,'create','村主',secret),seats=[host];
+  for(let i=2;i<=6;i++)seats.push(await join(server,host,'席'+i,secret));
+  await saveLineup(host.ws,{wolf:1,citizen:4});
+  const gone=seats[5];
+  const away=waitFor(host.ws,m=>m.state?.players.some(p=>p.name==='席6' && !p.connected));
+  gone.ws.close();
+  const lobby=(await away).state;
+  assert.equal(lobby.phase,'lobby');
+  assert.match((await request(host.ws,{type:'start',turn:lobby.turn},type('error'))).message,/全員が接続/);
+  assert.match((await request(seats[1].ws,{type:'unseat',turn:lobby.turn,target:6},type('error'))).message,/村主/);
+  assert.match((await request(host.ws,{type:'unseat',turn:lobby.turn,target:2},type('error'))).message,/接続中/);
+  const others=seats.slice(1,5).map(s=>waitFor(s.ws,m=>m.state?.players.length===5));
+  const {state}=await request(host.ws,{type:'unseat',turn:lobby.turn,target:6},m=>m.state?.players.length===5);
+  assert.deepEqual(state.players.map(p=>p.name),['村主','席2','席3','席4','席5']);
+  assert(state.players.every(p=>p.connected));
+  await Promise.all(others);
+  await login(server,'resume','席6',secret,host.code,gone,'expired');
+  const back=await join(server,host,'席6',secret);
+  assert.notEqual(back.token,gone.token);
+  await request(host.ws,{type:'unseat',turn:lobby.turn,target:6},type('error'));
+  const left=waitFor(host.ws,m=>m.state?.players.length===5);
+  await request(back.ws,{type:'leave'},type('left'));await left;
+  const started=await request(host.ws,{type:'start',turn:lobby.turn},m=>m.state?.phase==='day');
+  assert.equal(started.state.players.length,5);
+});
+
 test('a mobile seat resumes with its identity, role and private results after more than two minutes offline',async t=>{
   const server=memoryVillage(t),secret=newSecret();
   let now=Date.now();t.mock.method(Date,'now',()=>now);

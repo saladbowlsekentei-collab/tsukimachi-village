@@ -9,6 +9,11 @@ export function shuffled(xs) {
 }
 export const live = r => r.players.filter(p=>p.alive && !p.left);
 export const byId = (r,id) => r.players.find(p=>p.id===id);
+export const devotedTo = (players,target) => players.find(p=>p.role==='純愛者' && p.fx.love===target.id);
+export function livingOwner(r,dog) {
+  const owner=byId(r,dog.fx.owner);
+  return owner?.alive && owner!==dog ? owner : null;
+}
 export const wolf = p => wolfKinds.has(p.role);
 export const fox = p => foxKinds.has(p.role);
 export const parentFox = p => fox(p) && p.role!=='子狐';

@@ -275,8 +275,9 @@ test('悪徳政治家の交換は通常の開票で一度だけ。決選候補�
   vote(r,5,2); vote(r,6,4); tick(r);
   assert.deepEqual([...r.runoff].sort(),[3,4]);
   while(r.phase==='defense')tick(r);
-  assert.deepEqual(info(r,1).targets,[]);
-  vote(r,5,3); tick(r);
+  assert.deepEqual(info(r,1).targets,[3,4]);
+  assert.deepEqual(info(r,1).powers,[]);
+  vote(r,1,3); tick(r);
   assert.equal(r.executed,3);
   assert(alive(r,2));
 });
@@ -627,6 +628,64 @@ test('突然死ありでもギャンブラーとギャンブル狂は貯票と�
   }
 });
 
+test('突然死ありでも、使うかどうかを選べる能力・回数に限りがある能力は使わなくてよい', () => {
+  const rule=r=>{r.moderation.powerTimeout=true;return r;};
+  // 独裁者と指導者は、宣言しないまま昼が終わっても脱落しない。
+  for(const role of ['独裁者','指導者']){
+    const r=rule(board(['wolf',role,'citizen','citizen','citizen'],'day'));
+    assert(info(r,2).powers.some(a=>a.id==='edict'));assert(!info(r,2).powerRequired);
+    tick(r);assert.equal(r.phase,'vote');assert(alive(r,2));
+  }
+  // 番犬の護衛は自動。飼い主を噛まない夜も脱落しない。
+  const dog=rule(board(['wolf','番犬','citizen','citizen','citizen','citizen']));
+  seat(dog,2).fx.owner=3;
+  assert(info(dog,2).powers.some(a=>a.id==='biteOwner'));assert(!info(dog,2).powerRequired);
+  power(dog,1,'attack',4);tick(dog);
+  assert(alive(dog,2));assert(alive(dog,3));assert.equal(seat(dog,4).fx.cause,'人狼の襲撃');
+  // 一度きりの能力・薬・マッチ・変異は、使わずに夜が明けても脱落しない。
+  const roles=['wolf','暗殺者','聖職者','巫女','イタコ','聖騎士','爆弾狂','復讐者','魔女','魔法少女','マッチ売り','変異狐','九尾の狐','citizen','citizen'];
+  const night=rule(board(roles));
+  seat(night,14).alive=false;
+  for(let n=2;n<=13;n++){assert(info(night,n).powers.length,roles[n-1]);assert(!info(night,n).powerRequired,roles[n-1]);}
+  power(night,1,'attack',15);tick(night);
+  for(let n=2;n<=13;n++)assert(alive(night,n),roles[n-1]);
+  // 毎晩の護衛は今までどおり必須。二丁拳銃は、二人護衛を使わなくても通常の護衛は選ぶ。
+  for(const double of [false,true]){
+    const guns=rule(board(['wolf','二丁拳銃','citizen','citizen','citizen','citizen']));
+    assert(info(guns,2).powerRequired);
+    if(double)power(guns,2,'double',3,4);
+    power(guns,1,'attack',5);tick(guns);
+    assert.equal(alive(guns,2),double);
+    if(!double)assert.equal(seat(guns,2).fx.cause,'突然死');
+  }
+});
+
+test('突然死ありでも、投票の代わりに使う能力の人はふつうの投票で行動済みになる', () => {
+  const room=role=>{
+    const r=board(['wolf',role,'seer','citizen','citizen','citizen'],'vote');
+    r.moderation.powerTimeout=true;return r;
+  };
+  const everyone=r=>{for(const p of r.players)vote(r,p.id,p.id===6?5:6);};
+  // 一度きりの入れ替え・誘惑は任意。全員が投票したら締切を待たずに開票する。
+  for(const role of ['悪徳政治家','誘惑の狼信者']){
+    const r=room(role);
+    assert.equal(info(r,2).powers.length,1);assert(!info(r,2).powerRequired);
+    everyone(r);
+    assert.equal(r.phase,'night');assert(alive(r,2));assert.equal(r.executed,6);
+    const idle=room(role);tick(idle);assert(alive(idle,2));
+  }
+  // 封印は毎日選べる。投票か封印のどちらかで行動済み、どちらも無ければ時間切れ。
+  const voted=room('封魔の狼信者');
+  assert(info(voted,2).powerRequired);
+  vote(voted,2,6);assert(!info(voted,2).powerRequired);assert(!needsRoleChoice(info(voted,2)));
+  everyone(voted);assert.equal(voted.phase,'night');assert(alive(voted,2));
+  const sealed=room('封魔の狼信者');
+  power(sealed,2,'seal',3);assert(!info(sealed,2).powerRequired);
+  tick(sealed);assert(alive(sealed,2));assert.equal(seat(sealed,3).fx.sealed,1);
+  const idle=room('封魔の狼信者');tick(idle);
+  assert.equal(seat(idle,2).fx.cause,'突然死');
+});
+
 test('仲間の噛み先は共有し、見送りと襲撃の貯蓄には各人狼の選択が必要', () => {
   for(const [role,id] of [['能ある人狼','spare'],['ギャンブル狼','stockAttack']]){
     for(const both of [false,true]){
@@ -723,4 +782,137 @@ test('変化役の多い村でも開始配役に含む役職には変化せず�
   assert.equal(shadows.length,17);
   assert(shadows.every(p=>!counts[p.role] && p.fx.subs.includes('狐憑き')));
   assert.match(customProblem({'闇の化身':1,citizen:3,fox:1,'狐憑き':4}),/狐憑き/);
+});
+
+test('通常投票を能力に使った5役も決選の一票を持ち、貯票は次の通常投票に残る', () => {
+  for(const [role,ability,ids] of [
+    ['ギャンブラー','bankVote',[]],['ギャンブル狂','bankVote',[]],
+    ['悪徳政治家','swap',[5,6]],['誘惑の狼信者','convert',[5]],['封魔の狼信者','seal',[5]],
+  ]){
+    const r=board(['wolf',role,'citizen','citizen','seer','citizen','citizen'],'vote');
+    const banking=ability==='bankVote';
+    if(banking)seat(r,2).fx.stock=2;
+    power(r,2,ability,...ids);vote(r,3,4);vote(r,4,3);tick(r);
+    while(r.phase==='defense')tick(r);
+    assert.deepEqual(info(r,2).targets,[3,4]);assert.deepEqual(info(r,2).powers,[]);
+    for(const [voter,target] of [[1,3],[3,4],[4,3],[5,4],[6,3],[7,4]])vote(r,voter,target);
+    assert.equal(r.phase,'vote');assert.equal(votePower(r,seat(r,2)),1);
+    vote(r,2,3);
+    assert.equal(r.executed,3);assert.equal(r.phase,'night');
+    if(banking){
+      assert.equal(seat(r,2).fx.stock,3);
+      tick(r);tick(r);
+      vote(r,2,4);vote(r,1,5);vote(r,6,5);tick(r);
+      assert.equal(r.executed,4);assert.equal(seat(r,2).fx.stock,0);
+    }
+    if(ability==='convert')assert.equal(seat(r,5).role,'traitor');
+    if(ability==='seal')assert.deepEqual(info(r,5).powers,[]);
+  }
+});
+
+test('長老は同じ夜の狼と第三陣営の初襲撃に耐え、翌晩の再襲撃で死亡する', () => {
+  for(const [other,attack] of [['九尾の狐','foxAttack'],['襲撃のゾンビ','zAttack']]){
+    const r=board(['wolf',other,'長老','guard','citizen','citizen','citizen']);
+    power(r,1,'attack',3);power(r,2,attack,3);tick(r);
+    assert(alive(r,3));assert(seat(r,3).fx.used.endure);
+    tick(r);tick(r);assert(info(r,4).powers.some(a=>a.id==='guard'));
+    power(r,1,'attack',3);tick(r);
+    assert(!alive(r,3));assert(r.elderLost);
+  }
+});
+
+test('一匹狼は仲間から狙えても通常襲撃・命がけでは死なず、狐の襲撃では死亡する', () => {
+  for(const ability of ['attack','pierce']){
+    const r=board(['一途な人狼','一匹狼','九尾の狐',...Array(5).fill('citizen')]);
+    power(r,1,ability,2);tick(r);
+    assert(alive(r,2));assert(alive(r,1));
+    tick(r);tick(r);power(r,3,'foxAttack',2);tick(r);
+    assert.equal(seat(r,2).fx.cause,'狐の襲撃');
+  }
+});
+
+test('ぶた男の追加勝利は人狼の襲撃による死亡で成立する', () => {
+  for(const [attacker,attack] of [['wolf','attack'],['九尾の狐','foxAttack'],['襲撃のゾンビ','zAttack']]){
+    const r=board(['wolf',attacker,'ぶた男',...Array(5).fill('citizen')]);
+    power(r,2,attack,3);tick(r);assert(!alive(r,3));
+    tick(r);vote(r,4,1);tick(r);
+    if(attacker==='wolf'){tick(r);tick(r);vote(r,4,2);tick(r);}
+    assert.equal(r.phase,'ended');assert.equal(r.victors.includes(3),attacker==='wolf');
+  }
+});
+
+test('二丁拳銃が片方で罠にかかると選択順によらず二人護衛が失敗する', () => {
+  for(const ids of [[4,5],[5,4]]){
+    const r=board(['wolf','二丁拳銃','罠師','citizen','citizen','citizen']);
+    power(r,2,'double',...ids);power(r,3,'trap',4);power(r,1,'attack',5);tick(r);
+    assert.equal(seat(r,2).fx.cause,'罠');assert.equal(seat(r,5).fx.cause,'人狼の襲撃');
+    assert(alive(r,1));assert(alive(r,4));
+  }
+});
+
+test('護衛と聖なる護りは同じ襲撃で発動し、純愛者の身代わりでは護りが残る', () => {
+  for(const [role,ability] of [['guard','guard'],['罠師','trap'],['純愛者','love']]){
+    const r=board(['wolf',role,'聖職者','citizen','wolf','citizen','citizen','citizen'],
+      role==='純愛者'?'opening':'night');
+    if(role==='純愛者'){power(r,2,ability,4);tick(r);tick(r);tick(r);}
+    else power(r,2,ability,4);
+    power(r,3,'holy',4);power(r,1,'attack',4);tick(r);
+    assert(alive(r,4));assert.equal(!!seat(r,4).fx.holy,role==='純愛者');
+    assert.equal(alive(r,1),role!=='罠師');assert.equal(alive(r,2),role!=='純愛者');
+    tick(r);tick(r);power(r,5,'attack',4);tick(r);
+    assert.equal(alive(r,4),role==='純愛者');
+  }
+});
+
+test('悪女の本命が後追いすると悪女を継いだ生霊も後追いし、手玉は生き残る', () => {
+  const r=board(['wolf','生霊','悪女','citizen','citizen','citizen','citizen'],'opening');
+  power(r,2,'spirit',3);power(r,3,'seduce',4,5);tick(r);tick(r);tick(r);
+  power(r,1,'attack',3);tick(r);
+  assert.equal(seat(r,2).role,'悪女');assert.equal(seat(r,2).fx.cause,'後追い');
+  assert.equal(seat(r,4).fx.cause,'後追い');assert(alive(r,5));
+});
+
+test('元の飼い主が怪盗・生霊で番犬を継いだ場合は自己護衛も自己噛みもできない', () => {
+  for(const [role,ability] of [['怪盗','steal'],['生霊','spirit']]){
+    const r=board(['wolf',role,'番犬','citizen','citizen','citizen'],'opening');
+    power(r,2,ability,3);power(r,3,'owner',2);tick(r);tick(r);
+    if(role==='生霊')vote(r,4,3);
+    tick(r);assert.equal(info(r,2).role,'番犬');
+    assert(!info(r,2).powers.some(a=>a.id==='biteOwner'));
+    assert.throws(()=>power(r,2,'biteOwner',2));
+    power(r,1,'attack',2);tick(r);assert.equal(seat(r,2).fx.cause,'人狼の襲撃');
+  }
+});
+
+test('純愛者は饒舌のお題未達を身代わりにでき、能力未入力による突然死では後追いする', () => {
+  for(const role of ['饒舌な狩人','饒舌な人狼','饒舌な妖狐','guard']){
+    const r=board(['wolf','純愛者',role,...Array(5).fill('citizen')],'opening');
+    power(r,2,'love',3);tick(r);tick(r);tick(r);
+    if(role==='guard'){
+      r.moderation.powerTimeout=true;power(r,1,'attack',4);tick(r);
+      assert.equal(seat(r,3).fx.cause,'突然死');assert.equal(seat(r,2).fx.cause,'後追い');
+    }else{
+      assert(alive(r,3));assert.equal(seat(r,2).fx.cause,'身代わり');
+    }
+  }
+});
+
+test('復讐者は封印の通知を受けず、その夜にも仇敵を指名できる', () => {
+  const r=board(['wolf','封魔の狼信者','復讐者','citizen','citizen'],'vote');
+  power(r,2,'seal',3);tick(r);assert(!info(r,3).notes.some(s=>s.includes('封じ')));
+  power(r,3,'enemy',1);tick(r);assert.equal(seat(r,3).fx.enemy,1);
+});
+
+test('襲撃のゾンビの追加襲撃は感染の入力にならず、感染を取り消すと再び未入力になる', () => {
+  for(const cancel of [false,true]){
+    const r=board(['wolf','襲撃のゾンビ','citizen','citizen','citizen','citizen']);
+    r.moderation.powerTimeout=true;
+    power(r,1,'attack',5);power(r,2,'zAttack',4);
+    assert(info(r,2).powerRequired);assert(needsRoleChoice(info(r,2)));
+    power(r,2,'infect',3);assert(!info(r,2).powerRequired);
+    if(cancel)go(r,2,'cancelPower',{ability:'infect'});
+    assert.equal(info(r,2).powerRequired,cancel);tick(r);
+    assert.equal(alive(r,2),!cancel);assert.equal(!!seat(r,3).fx.infected,!cancel);
+    if(cancel)assert.equal(seat(r,2).fx.cause,'突然死');
+  }
 });
