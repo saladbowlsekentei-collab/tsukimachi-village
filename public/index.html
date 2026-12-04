@@ -143,10 +143,13 @@
 <p class="subtle" id="afterlifeVoiceHint" hidden>村全体のボイスをオンにすると選べます。</p>
 <div class="moderation-preview"><h3>この設定での進み方</h3><ul id="moderationPreview" aria-live="polite"></ul></div>
 <button class="primary" id="saveModeration">司会設定を保存</button></fieldset></form></section>
-<section class="card" id="soundCard"><h2 class="section-title"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>場面の効果音</h2>
+<section class="card" id="soundCard"><h2 class="section-title"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>場面の効果音と案内の声</h2>
 <p class="subtle">夕方から夜に変わるときのオオカミの遠吠えなど、場面の切り替わりを音で知らせます。</p>
 <label class="caption-switch"><input type="checkbox" id="sfxSwitch" checked>場面変更の効果音を鳴らす</label>
 <details class="sfx-preview"><summary>効果音を試し聴きする</summary><div class="tool-row" id="sfxButtons"></div></details>
+<p class="subtle">アピールタイムや投票の始まりなどを、執事の声が短く案内します。声はこの端末だけで鳴り、通話には流れません。</p>
+<label class="caption-switch"><input type="checkbox" id="voiceGuideSwitch" checked>場面の案内を声で流す</label>
+<details class="sfx-preview"><summary>案内の声を試し聴きする</summary><div class="tool-row" id="voiceGuideButtons"></div></details>
 </section>
 <section class="card" id="toolsCard"><h2 class="section-title">配信と確認</h2>
 <div class="tool-row"><button type="button" class="secondary" id="openBroadcast" aria-describedby="captureHint">配信用画面を開く</button><button type="button" class="secondary" id="verifyPeople">端末の確認番号を見る</button></div>

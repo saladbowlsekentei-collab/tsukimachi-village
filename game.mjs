@@ -8,6 +8,8 @@ export {channel, canHear};
 const duration = {opening:45_000, vote:100_000, defense:30_000, night:120_000, judgment:25_000};
 const speakingTurn = phase => phase==='appeal'||phase==='defense';
 const publicSpeech = phase => phase==='day'||speakingTurn(phase);
+// 通信が一瞬切れただけの人は、5秒までは席にいるものとして発言番を飛ばさない。
+const present = (p,now) => p.connected || now-(p.offlineSince??-Infinity)<5000;
 export const minimum = preset => preset === 'fox' ? 7 : 5;
 function roundData(){
   return {winner:'',victors:[],choices:new Map(),moves:new Map(),runoff:[],log:[],pending:[],deaths:[],
@@ -52,7 +54,7 @@ function phase(r,next,now) {
 function nextSpeaker(r,now,mode) {
   while (r.appealQueue.length) {
     const candidate=byId(r,r.appealQueue[0]);
-    if (candidate?.alive && candidate.connected && !candidate.left) break;
+    if (candidate?.alive && present(candidate,now) && !candidate.left) break;
     r.appealQueue.shift();
   }
   phase(r,r.appealQueue.length?mode:mode==='defense'?'vote':'day',now);
@@ -65,7 +67,7 @@ function dawn(r,now) {
   r.day++;
   const mode=r.moderation.appeals;
   const scheduled=mode==='daily' || (mode==='first' && r.day===1);
-  r.appealQueue=scheduled && r.players.length>=r.moderation.minPlayers?live(r).filter(p=>p.connected).map(p=>p.id):[];
+  r.appealQueue=scheduled && r.players.length>=r.moderation.minPlayers?live(r).filter(p=>present(p,now)).map(p=>p.id):[];
   nextSpeaker(r,now,'appeal');
   note(r,r.day+'日目の朝になりました。');morning(r);
 }
@@ -211,7 +213,7 @@ function finishTimedPhase(r,now,missed=[]) {
 export function advance(r,now){
   if(speakingTurn(r.phase)){
     const speaker=byId(r,r.appealQueue[0]);
-    if(!speaker?.alive || !speaker.connected || now>=r.deadline){finishAppeal(r,now);return true;}
+    if(!speaker?.alive || !present(speaker,now) || now>=r.deadline){finishAppeal(r,now);return true;}
   }
   if(!r.deadline || now<r.deadline)return false;
   finishTimedPhase(r,now,unusedPowers(r));
@@ -250,8 +252,15 @@ export function leave(room, p, now) {
   if(room.phase==='lobby')room.players=room.players.filter(other=>other!==p);
   else if(room.phase!=='ended'){
     die(room,p,'退出');note(room,p.name+' が退出しました。');
+    // 退出した人に入れていた票と、その人を選んでいた投票時の能力は、選び直しにする。
+    if(room.phase==='vote'){
+      for(const [voter,target] of room.choices)if(target===p.id)room.choices.delete(voter);
+      for(const slots of room.moves.values())for(const key of Object.keys(slots))if(slots[key].ids.includes(p.id))delete slots[key];
+    }
     after(room,room.phase==='judgment'?room.continuation:'hold',now);
     if(speakingTurn(room.phase))advance(room,now);
+    // 残った全員の投票がそろっていれば、締め切りを待たずに開票する。
+    else if(room.phase==='vote' && room.players.filter(v=>ballot(room,v)).every(v=>readyVote(room,v)))resolveVote(room,now);
   }
   if(p.id===room.host)changeHost(room);
 }

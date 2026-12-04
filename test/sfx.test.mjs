@@ -176,7 +176,7 @@ test('a full game.mjs progression emits dawn, dusk, wolfHowl, dawn, ended, and l
   }
   track(); // vote -> night => wolfHowl!
 
-  // Advance night to dawn (no attack selected, so host stays alive)
+  // Advance night to dawn (no target was chosen, so the attack falls on one villager by lot; three stay alive)
   now = room.deadline + 1;
   advance(room, now);
   track(); // night -> day => dawn

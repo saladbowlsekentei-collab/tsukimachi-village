@@ -323,6 +323,7 @@ export function customProblem(counts, players) {
   const sum = ids => [...ids].reduce((n,r)=>n+(counts[r]||0),0);
   const wolves=sum(wolfKinds), foxes=sum(foxKinds);
   if (!wolves && !counts['闇の化身']) return '人狼として数える役職を1人以上入れてください。';
+  if (!sum(roleGroups['市民陣営'])) return '市民陣営の役職を1人以上入れてください。';
   const limit=total<=6?1:total<=11?2:total<=16?3:4;
   const dealtWolves=wolves+Math.min(counts['闇の化身']||0,Math.max(0,limit-wolves));
   if (total-dealtWolves-foxes<=dealtWolves) return '開始時の人間は人狼より多くしてください。';

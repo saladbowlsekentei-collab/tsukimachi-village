@@ -1,6 +1,7 @@
 import { roles, presets, lineup, roleCounts, roleGroups, baseRoles, overlays, seatsIn, draftProblem, customProblem, MAX_PLAYERS } from './rules.js';
 import { Voice } from './audio.js';
 import { CUE_LIST, SoundEffects, sceneCue } from './sfx.js';
+import { AFTER_CUE, Announcer, VOICE_LINES, discussionWarning, rememberScene, voiceLines } from './voice.js';
 import { drawVillage, paintHeroScene, sceneMood } from './village.js';
 import { CHAT_VERSION, newEndpoint, newSecret, safetyNumber, signChallenge } from './secure.js';
 import { createSeat, readSeat, forgetSeat } from './seat.js';
@@ -72,6 +73,9 @@ let pendingVoice = null;
 let audienceVersion = 0, captionVersion = 0, localChat = [], moderationKey = '';
 const captions = new LocalCaptions(renderVoice, notice);
 const sfx = new SoundEffects();
+// 案内の声。効果音と同じ AudioContext を使い、音量と入り切りは別に持つ。
+const announcer = new Announcer({ getContext: () => sfx.ensureContext() });
+let lastScene = null, warnedDeadline = 0;
 const voicePins = new Map();
 const speaks = new Map();
 let pendingLineup = null;
@@ -79,8 +83,8 @@ let broadcast = null, boardSnapshot = null, boardKey = '', plannedKey = '';
 const broadcastKey = code => 'tsukimachi-board-window:' + code;
 
 // Unlock Web Audio smoothly on the first user gesture so scene transition cues play reliably.
-document.addEventListener('pointerdown', () => sfx.unlock(), { passive: true });
-document.addEventListener('keydown', () => sfx.unlock(), { passive: true });
+document.addEventListener('pointerdown', () => { sfx.unlock(); announcer.unlock(); }, { passive: true });
+document.addEventListener('keydown', () => { sfx.unlock(); announcer.unlock(); }, { passive: true });
 
 function renderSoundControls() {
   const on = sfx.isEnabled();
@@ -109,6 +113,21 @@ for (const [cue, label] of CUE_LIST) {
   $('sfxButtons').append(btn);
 }
 renderSoundControls();
+
+$('voiceGuideSwitch').checked = announcer.isEnabled();
+$('voiceGuideSwitch').onchange = e => {
+  announcer.setEnabled(e.target.checked);
+  if (e.target.checked) announcer.unlock();
+};
+for (const [id, label, line] of VOICE_LINES) {
+  const btn = node('button', label, 'secondary');
+  btn.type = 'button';
+  btn.title = line;
+  btn.onclick = async () => {
+    if (!await announcer.say([id], { force: true })) notice('案内の声を再生できませんでした。通信の状態を確かめて、もう一度お試しください。');
+  };
+  $('voiceGuideButtons').append(btn);
+}
 
 // Build 5-tab navigation rail matching the mockup.
 const tabDots = new Map();
@@ -338,6 +357,7 @@ function clearSound() {
 
 function exitRoom(eraseKey = true) {
   clearTimeout(refreshTimer); restoreCaptions = false;
+  announcer.stop(); lastScene = null; warnedDeadline = 0;
   clearPrivateChats(); selectedCoDay = null;
   closeBallotReference(); ballotRound = ''; draftTarget = sendingTarget = null;
   delete $('coRows').dataset.key;
@@ -473,10 +493,14 @@ function connect(first) {
         $('reportTarget').value = '';
       }
       const cue = sceneCue(previous, msg.state);
+      const lines = voiceLines(previous, msg.state, lastScene);
+      lastScene = rememberScene(lastScene, msg.state);
       state = msg.state;
       call.update(state);
       if (state.voiceEnabled === false && captions.status !== 'off') captions.disable();
-      if (cue) sfx.play(cue);
+      // 鐘や遠吠えが鳴る時は、その後に声を続ける。
+      const chimed = cue ? sfx.play(cue) : false;
+      if (lines.length) announcer.say(lines, { delay: chimed ? AFTER_CUE[cue] ?? 0.6 : 0 });
       render();
     } else if (msg.type === 'error') {
       if (msg.command === 'choose' && sendingTarget !== null) { sendingTarget = null; drawBallot(); }
@@ -1049,7 +1073,7 @@ function drawPowers() {
     const form = node('form'), fields = [], prior = selected.find(m => m.id === a.id);
     form.dataset.ability = a.id;
     if (a.id === 'attack' && a.max === 1) {
-      form.append(node('h3', '今夜、誰を噛みますか？'), node('p', '1票で襲撃が成立します。複数の候補は得票順、同数なら抽選です。', 'subtle'));
+      form.append(node('h3', '今夜、誰を噛みますか？'), node('p', '1票で襲撃が成立します。複数の候補は得票順、同数なら抽選です。誰も選ばないまま夜が明けると、襲撃先は抽選になります。', 'subtle'));
       const buttons = node('div', undefined, 'btns');
       for (const id of a.targets) {
         const target = button(seatName(id), () => send('power', { ability:'attack', ids:[id] }));
@@ -1765,6 +1789,10 @@ function clock() {
   if (!state || document.hidden) return;
   const active = !!state.deadline;
   const text = formatClock(state.deadline);
+  if (discussionWarning(state, state.deadline - Date.now(), warnedDeadline)) {
+    warnedDeadline = state.deadline;
+    announcer.say(['thirtySeconds']);
+  }
   document.querySelectorAll('[data-timer-wrap]').forEach(el => { el.hidden = !active; });
   if (active) document.querySelectorAll('[data-clock]').forEach(el => { el.textContent = text; });
 }

@@ -134,12 +134,12 @@ test('the relay delivers afterlife text only to the other dead seat and drops mu
   const server=memoryVillage(t),secret=newSecret();
   let now=Date.now();t.mock.method(Date,'now',()=>now);
   const host=await login(server,'create','村主',secret), seats=[host];
-  await saveLineup(host.ws, {wolf:1,citizen:5});
-  for(let i=2;i<=6;i++)seats.push(await join(server,host,'村人'+i,secret));
+  await saveLineup(host.ws, {wolf:1,citizen:6});
+  for(let i=2;i<=7;i++)seats.push(await join(server,host,'村人'+i,secret));
   const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='day'));
   host.ws.send(JSON.stringify({type:'start',turn:0}));
   const states=(await Promise.all(started)).map(m=>m.state);
-  const wolf=states.find(s=>s.role==='wolf'), [first,second]=states.filter(s=>s.role!=='wolf');
+  const wolf=states.find(s=>s.role==='wolf'), [first,second,third]=states.filter(s=>s.role!=='wolf');
   async function next(state,phase){
     now=state.deadline+1;
     return (await request(host.ws,{type:'tick',turn:state.turn},m=>m.state?.phase===phase)).state;
@@ -150,6 +150,8 @@ test('the relay delivers afterlife text only to the other dead seat and drops mu
     return next(v,'night');
   }
   const firstNight=await vote(states[0],first.me);
+  // 噛み先が未入力だと抽選で襲われるので、この試験で使わない席を噛んでおく。
+  await request(seats[wolf.me-1].ws,{type:'power',turn:firstNight.turn,ability:'attack',ids:[third.me]},m=>m.state?.selected?.length===1);
   const day=await next(firstNight,'day'), night=await vote(day,second.me);
   const sender=seats[first.me-1], receiver=seats[second.me-1], living=seats[wolf.me-1];
   const linkTo=async s=>(await sender.endpoint.link(host.code,s.players[s.me-1].name,seats[s.me-1].endpoint.peer)).send;

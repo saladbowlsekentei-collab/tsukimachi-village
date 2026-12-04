@@ -8,11 +8,13 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, view } from './game.mjs';
 import { MAX_PLAYERS } from './public/rules.js';
 import { HEADER, PART, VERSION, frameMedia, safetyNumber, verifyChallenge } from './public/secure.js';
+import { VOICE_LINES } from './public/voice.js';
 
 const assets = new Map(Object.entries({
   '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'],
   '/broadcast': ['broadcast.html','text/html'], '/broadcast.js': ['broadcast.js','text/javascript'], '/board.js': ['board.js','text/javascript'],
   '/audio.js': ['audio.js','text/javascript'], '/sfx.js': ['sfx.js','text/javascript'], '/mic.js': ['mic.js','text/javascript'],
+  '/voice.js': ['voice.js','text/javascript'],
   '/rules.js': ['rules.js','text/javascript'], '/village.js': ['village.js','text/javascript'],
   '/role-guide.js': ['role-guide.js','text/javascript'],
   '/secure.js': ['secure.js','text/javascript'], '/seat.js': ['seat.js','text/javascript'],
@@ -24,6 +26,8 @@ const assets = new Map(Object.entries({
   '/speech/vosk.wasm': ['../node_modules/@lichess-org/vosk-browser/dist/vosk.wasm','application/wasm'],
   '/speech/ja-0.22.tar.gz': ['../.speech-model/ja-0.22.tar.gz','application/gzip'],
 }));
+// 案内の声は先に作っておいた音声ファイル。読み上げる文の一覧にある物だけを配る。
+for (const [id] of VOICE_LINES) assets.set('/voice/' + id + '.mp3', ['voice/' + id + '.mp3','audio/mpeg']);
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const makeCode = () => Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
 const send = (ws, message) => ws.send(JSON.stringify(message));

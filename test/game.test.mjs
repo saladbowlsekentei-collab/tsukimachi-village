@@ -517,8 +517,10 @@ test('natural ability deadlines distinguish skipped, unavailable, passive and sh
   assert.equal(guard.fx.cause,'突然死');assert.equal(prey.fx.cause,'人狼の襲撃');
   assert.equal(r.day,2);assert.match(view(r,seer).readings.at(-1),/参加者1 は人狼です/);
   assert.deepEqual(view(r,w).readings,[]);
+  // 突然死なしの村では、何も選ばなくても時間切れで脱落しない。噛み先が未入力の夜は抽選で一人が襲われる。
   const off=fixture(['wolf','seer','guard','medium','citizen']);timeUp(off);
-  assert(off.players.every(p=>p.alive));
+  assert(off.players[0].alive);assert(!off.players.some(p=>p.fx.cause==='突然死'));
+  assert.deepEqual(off.players.filter(p=>!p.alive).map(p=>p.fx.cause),['人狼の襲撃']);
   const opening=fixture(['wolf','番犬','citizen','citizen','citizen'],'opening');
   opening.moderation.powerTimeout=true;timeUp(opening);
   assert.equal(opening.players[1].fx.cause,'突然死');assert.equal(opening.players[1].fx.owner,undefined);
@@ -530,12 +532,13 @@ test('a host can cut early without a timeout penalty, jump phases, and extend th
   for(const [type,fields] of [['cut',{}],['extend',{}],['scene',{phase:'night'}]])assert.throws(()=>action(r,guest,type,fields),/村主/);
   const before=r.deadline;action(r,host,'extend');assert.equal(r.deadline,before+60_000);
   action(r,host,'scene',{phase:'night'});assert.equal(r.deadline,121_000);
+  action(r,host,'power',{ability:'attack',ids:[5]});
   action(r,host,'cut');assert.equal(r.day,2);assert(guest.alive && host.alive);
   action(r,host,'extend');assert.throws(()=>action(r,host,'extend'));
   action(r,host,'scene',{phase:'vote'});choose(r,1,3);
   action(r,host,'scene',{phase:'day'});
   assert.equal(r.choices.size,0);assert(r.players[2].alive);
-  action(r,host,'scene',{phase:'night'});action(r,host,'cut');assert.equal(r.day,3);
+  action(r,host,'scene',{phase:'night'});action(r,host,'power',{ability:'attack',ids:[4]});action(r,host,'cut');assert.equal(r.day,3);
   r.moderation.extensions=5;assert.throws(()=>action(r,host,'extend'));
 });
 
@@ -573,4 +576,36 @@ test('jumping from defense to voting keeps the runoff candidates and drops old b
   action(r,r.players[0],'scene',{phase:'vote'});
   assert.deepEqual(view(r,r.players[0]).targets,[2,3]);assert.equal(r.choices.size,0);
   choose(r,1,2);timeUp(r);assert.equal(r.executed,2);assert(r.votes[1].runoff);
+});
+
+test('投票中に退出があると、その人への票は選び直しになり、残り全員がそろえばすぐ開票する',()=>{
+  const r=fixture(['wolf','seer','citizen','citizen','citizen','citizen'],'vote');
+  choose(r,1,3);choose(r,2,3);choose(r,3,1);choose(r,4,1);choose(r,5,3);
+  assert.equal(r.phase,'vote');
+  leave(r,r.players[5],1000);
+  assert.equal(r.phase,'night');assert.equal(r.executed,3);
+  const again=fixture(['wolf','seer','citizen','citizen','citizen','citizen'],'vote');
+  choose(again,1,6);choose(again,2,3);choose(again,3,1);choose(again,4,1);
+  leave(again,again.players[5],1000);
+  assert.equal(again.phase,'vote');assert.equal(view(again,again.players[0]).choice,null);
+  choose(again,5,3);assert.equal(again.phase,'vote');
+  choose(again,1,3);assert.equal(again.phase,'night');assert.equal(again.executed,3);
+  const sealer=fixture(['wolf','封魔の狼信者','seer','citizen','citizen','citizen'],'vote');
+  action(sealer,sealer.players[1],'power',{ability:'seal',ids:[6]});
+  leave(sealer,sealer.players[5],1000);
+  assert.deepEqual(view(sealer,sealer.players[1]).selected,[]);assert.equal(sealer.phase,'vote');
+});
+
+test('発言中の通信が一瞬切れても5秒までは発言番を飛ばさず、切れたままなら次の人へ進む',()=>{
+  const r=fixture(['wolf','seer','citizen','citizen','citizen'],'appeal');
+  r.appealQueue=[1,2,3];r.deadline=60_000;
+  const [speaker,second]=r.players;
+  speaker.connected=false;speaker.offlineSince=10_000;
+  assert.equal(advance(r,12_000),false);assert.equal(r.appealQueue[0],1);
+  speaker.connected=true;assert.equal(advance(r,20_000),false);
+  speaker.connected=false;speaker.offlineSince=30_000;
+  second.connected=false;second.offlineSince=34_000;
+  assert.equal(advance(r,35_000),true);assert.deepEqual(r.appealQueue,[2,3]);
+  assert.equal(advance(r,36_000),false);
+  assert.equal(advance(r,39_000),true);assert.deepEqual(r.appealQueue,[3]);
 });

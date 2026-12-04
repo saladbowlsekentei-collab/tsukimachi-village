@@ -240,9 +240,11 @@ export function night(r,missed=[]){
     }
   }
   const allDrunk=wolves.length>0 && wolves.every(drunk);
-  const needsConsent=wolves.some(p=>p.role==='能ある人狼' && !drunk(p));
-  if(!pack.length && !skipped && (allDrunk || needsConsent) && r.sickNight!==r.day){
-    const available=wolves.filter(p=>(allDrunk || !drunk(p)) && !blocked.has(p.id)&&!moves.some(m=>m.actor===p.id&&m.id==='spare'));
+  // 噛み先が一つも入らなかった夜は抽選で襲う。全員の見送り・貯蓄、病人の夜は襲撃なし。
+  // 見送りや仮死を選んだ狼、マッチで止められた狼、時間切れで脱落する狼は襲撃役にならない。
+  if(!pack.length && !skipped && r.sickNight!==r.day){
+    const resting=p=>moves.some(m=>m.actor===p.id && ['spare','sleep'].includes(m.id));
+    const available=wolves.filter(p=>(allDrunk || !drunk(p)) && !blocked.has(p.id) && !resting(p) && !missed.includes(p));
     const hunter=pick(available), prey=pick(atStart.filter(p=>!wolf(p)));
     if(hunter&&prey)strikes.push([hunter,prey,'人狼の襲撃',false]);
   }
@@ -266,10 +268,6 @@ export function night(r,missed=[]){
     }
     if(!touch(attacker,intended))continue;
     const o=intended;
-    const substitute=atStart.find(p=>(p.role==='奴隷' && p.fx.noble===o.id && !suppressed(r,o))||
-      (p.role==='赤鼻のトナカイ'&&o.role==='サンタ')||(p.role==='囁くゾンビ博士'&&zombie(o))) ||
-      devotedTo(atStart,o);
-    if(substitute){kill(substitute,'身代わり',true);continue;}
     const trap=traps.get(o.id),escaping=escape.some(m=>m.actor===o.id);
     const guarded=protectedIds.has(o.id)||(trap && trap.fx.failedTrap!==r.day);
     const resistant=packHit && parentFox(o) && o.fx.mutated!==r.day;
@@ -287,6 +285,11 @@ export function night(r,missed=[]){
       if(trap && trap.fx.failedTrap!==r.day)kill(attacker,'罠');
       continue;
     }
+    // 身代わりは襲撃が相手に届く時だけ。護衛・罠・逃亡・妖狐の耐性・長老の我慢で止まった襲撃では誰も代わりに倒れない。
+    const substitute=atStart.find(p=>(p.role==='奴隷' && p.fx.noble===o.id && !suppressed(r,o))||
+      (p.role==='赤鼻のトナカイ'&&o.role==='サンタ')||(p.role==='囁くゾンビ博士'&&zombie(o))) ||
+      devotedTo(atStart,o);
+    if(substitute){kill(substitute,'身代わり',true);continue;}
     if(packHit&&o.role==='呪われし者' && !suppressed(r,o)){change(o,'wolf');continue;}
     if(delayed && !pierce){o.fx.ironDue??=r.day+1;continue;}
     const cost=sacrifice && (protectedTarget||holyShield||delayed)?attacker:null;
