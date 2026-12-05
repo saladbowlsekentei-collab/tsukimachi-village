@@ -24,8 +24,9 @@ export const VOICE_LINES = [
 ];
 
 // 効果音が鳴った時に、声を何秒あとから始めるか（鐘や遠吠えに声を重ねない）。
+// 遠吠えの録音は 5.1 秒で、3.6 秒から小さくなっていく。声はその消え際に始める。
 export const AFTER_CUE = {
-  wolfHowl: 2.9, dawn: 1.5, dusk: 1.7, runoff: 1.2, discussion: 0.8, turn: 0.45,
+  wolfHowl: 4.3, dawn: 1.5, dusk: 1.7, runoff: 1.2, discussion: 0.8, turn: 0.45,
   judgment: 1.1, ended: 1.7, endedDraw: 1.9, lobby: 0,
 };
 

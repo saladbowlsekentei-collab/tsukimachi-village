@@ -1,13 +1,14 @@
 import http from 'node:http';
-import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
-import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, view } from './game.mjs';
-import { MAX_PLAYERS } from './public/rules.js';
-import { HEADER, PART, VERSION, frameMedia, safetyNumber, verifyChallenge } from './public/secure.js';
+import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, seatLimit, view } from './game.mjs';
+import { MAX_PLAYERS, customProblem, seatsIn } from './public/rules.js';
+import { HEADER, PART, VERSION, admissionText, frameMedia, safetyNumber, verifyChallenge } from './public/secure.js';
+import { SAMPLE_FILES } from './public/sfx.js';
 import { VOICE_LINES } from './public/voice.js';
 
 const assets = new Map(Object.entries({
@@ -28,11 +29,30 @@ const assets = new Map(Object.entries({
 }));
 // 案内の声は先に作っておいた音声ファイル。読み上げる文の一覧にある物だけを配る。
 for (const [id] of VOICE_LINES) assets.set('/voice/' + id + '.mp3', ['voice/' + id + '.mp3','audio/mpeg']);
+// 録音した効果音（オオカミの遠吠え）も、一覧にある物だけを配る。
+for (const name of Object.values(SAMPLE_FILES)) assets.set('/sfx/' + name + '.mp3', ['sfx/' + name + '.mp3','audio/mpeg']);
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const makeCode = () => Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join('');
 const send = (ws, message) => ws.send(JSON.stringify(message));
 const allowedHost = host => /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host || '');
 const tokenShape = s => typeof s==='string' && /^[\w-]{43}$/.test(s);
+// 募集する村で預かる鍵が、その村を作った時の入村の資格と同じ鍵かを確かめる。
+function keyOpens(room, key) {
+  if (!tokenShape(key)) return false;
+  const raw = Buffer.from(key,'base64url');
+  if (raw.length !== 32 || raw.toString('base64url') !== key) return false;
+  return timingSafeEqual(room.admission, Buffer.from(createHmac('sha256',raw).update(admissionText()).digest('base64url')));
+}
+// いま一覧に出してよい村：募集中・待合室・空席あり・始められる配役・鍵を預かっている。
+const recruiting = r => r.open && r.publicKey && r.phase === 'lobby' && r.players.length > 0 &&
+  r.players.length < seatLimit(r) && !customProblem(r.customCounts);
+// 一覧に出す内容。村の中の情報（参加者の名前や端末の鍵）は入れない。
+function villageCard(r) {
+  const m = r.moderation;
+  return {code:r.code, host:r.players.find(p => p.id === r.host)?.name ?? '', players:r.players.length, seats:seatsIn(r.customCounts),
+    counts:Object.fromEntries(Object.entries(r.customCounts).filter(([,n]) => n > 0)), voice:r.voiceEnabled,
+    appeals:m.appeals, minPlayers:m.minPlayers, seconds:m.seconds, discussion:m.discussion, voteSeconds:m.voteSeconds, nightSeconds:m.nightSeconds};
+}
 function validLogin(msg) {
   const p=msg.peer;
   return ['create','join','resume'].includes(msg.type) && typeof msg.name==='string' && msg.name.length<=32 &&
@@ -46,9 +66,24 @@ export function makeServer(publicOrigin = '') {
     throw Error('PUBLIC_ORIGIN には https:// で始まるオリジンを指定してください。');
   }
   const acceptsHost = host => external ? host === external.host : allowedHost(host);
+  let hub;
   const server = http.createServer(async (req, res) => {
     if (!acceptsHost(req.headers.host) || req.method !== 'GET') { res.writeHead(403).end(); return; }
-    const asset = assets.get(req.url.split('?')[0]);
+    const path = req.url.split('?')[0];
+    if (path === '/villages' || path === '/village') {
+      // 募集している村の一覧と、入る時に受け取る一村分の案内（通話の鍵つき）。
+      const found = path === '/villages' ? {villages:hub.villages()} : hub.village(new URLSearchParams(req.url.split('?')[1] || '').get('v'));
+      const body = Buffer.from(JSON.stringify(found ?? {message:'この村は、いま参加者を募集していません。'}));
+      res.writeHead(found ? 200 : 404, {
+        'Content-Type':'application/json; charset=utf-8', 'Content-Length':body.length, 'Cache-Control':'no-store',
+        'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer', 'Cross-Origin-Resource-Policy':'same-origin',
+        'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",
+        ...(external ? {'Strict-Transport-Security':'max-age=31536000'} : {}),
+      });
+      res.end(body);
+      return;
+    }
+    const asset = assets.get(path);
     if (!asset) { res.writeHead(404).end(); return; }
     let file;
     try {
@@ -74,8 +109,8 @@ export function makeServer(publicOrigin = '') {
     if (req.url !== '/live' || !acceptsHost(req.headers.host) || req.headers.origin !== origin || wss.clients.size >= 256) { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
   });
-  const stop = attachVillageSessions(wss);
-  server.on('close', () => { stop(); wss.close(); });
+  hub = attachVillageSessions(wss);
+  server.on('close', () => { hub(); wss.close(); });
   return server;
 }
 
@@ -95,7 +130,7 @@ export function attachVillageSessions(wss) {
     if (host) sendState(room, host);
   }
   function push(room) {
-    if (room.phase !== 'lobby' || room.players.length >= room.capacity || !room.players.length) {
+    if (room.phase !== 'lobby' || room.players.length >= seatLimit(room) || !room.players.length) {
       for (const request of room.joinRequests.values()) request.reject('この村の入村受付は終了しました。');
     }
     for (const p of room.players) sendState(room, p);
@@ -170,8 +205,14 @@ export function attachVillageSessions(wss) {
     ws.on('message', async (data, binary) => {
       const now = Date.now();
       if (now - windowStart >= 1000) { commands = 0; frames = 0; windowStart = now; }
-      if (ws.readyState !== WebSocket.OPEN || (binary ? ++frames > 120 : ++commands > 20) || (player && sockets.get(player) !== ws)) { ws.close(1008); return; }
-      if (binary && frames > 40) return;
+      if (ws.readyState !== WebSocket.OPEN || (player && sockets.get(player) !== ws)) { ws.close(1008); return; }
+      // 回線が数秒詰まると、たまっていた声や操作が一度に届く。席のある人をそれで締め出さない。
+      // 声は多すぎる分を捨てるだけにし、それでも桁違いに多い時と、操作が多すぎる時は 1013 で閉じる
+      // （画面は 1013 なら同じ席へ自動でつなぎ直す。1008 は席の記録を消して村から出てしまう）。
+      if (binary ? ++frames > 40 : ++commands > 20) {
+        if (binary && frames <= (player ? 2000 : 120)) return;
+        ws.close(player ? 1013 : 1008); return;
+      }
       if (room && advance(room, now)) push(room);
       if (binary) {
         const medium=frameMedia[data[0]];
@@ -213,7 +254,11 @@ export function attachVillageSessions(wss) {
             const r = rooms.get(msg.code);
             if (!r || !timingSafeEqual(r.admission,Buffer.from(msg.admission))) throw Error('招待リンクを確認してください。');
             if (r.players.some(other=>other.peer.identity===msg.peer.identity || other.peer.voice===msg.peer.voice)) throw Error('この端末はすでに入村しています。');
-            requestSeat(r,msg,number);
+            if (r.open) {
+              // 募集している村は、村主の承認を待たずに待合室へ入る。最後の一席は先に着いた人のもの。
+              if (checkNewPlayer(r,msg.name) !== msg.name) throw Error('名前の前後の空白を取り除いてください。');
+              seatNewPlayer(r,msg);
+            } else requestSeat(r,msg,number);
           } else {
             if (rooms.size >= 100) throw Error('現在村がいっぱいです。時間をおいてお試しください。');
             let code = makeCode(); while (rooms.has(code)) code = makeCode();
@@ -225,6 +270,8 @@ export function attachVillageSessions(wss) {
           }
           return;
         }
+        // 待合室や感想戦でだれも操作しない時間が続いても、開いている画面からの合図でサーバーを休止させない。
+        if(msg.type==='ping')return;
         if(msg.type==='refresh'){sendState(room,player);return;}
         if (msg.type === 'approve' || msg.type === 'decline') {
           if (player.id !== room.host) throw Error('村主だけが操作できます。');
@@ -242,10 +289,23 @@ export function attachVillageSessions(wss) {
         // Living players switch one shared destination for typed messages and (when enabled) voice.
         const oldListeners = msg.type==='talkChannel' ? room.players.filter(p=>canHear(room,player,p,'text')) : [];
         const oldPlayers = room.players;
+        // 募集を始める時は、入る人に渡す通話の鍵を村主の端末から預かる。村を作った時の鍵と同じ物だけ受け取る。
+        const opening = msg.type === 'recruit' && msg.open === true && !room.publicKey;
+        if (opening) {
+          if (player.id !== room.host) throw Error('村主だけが操作できます。');
+          if (!keyOpens(room, msg.key)) throw Error('この村の鍵を確認できません。村を作り直してください。');
+        }
         act(room, player, msg, now);
+        if (opening) room.publicKey = msg.key;
         if (msg.type === 'again' || msg.type === 'unseat') {
           for (const previous of oldPlayers) {
-            if (!room.players.includes(previous)) sessions.delete(previous.token);
+            if (room.players.includes(previous)) continue;
+            sessions.delete(previous.token);
+            // 接続したまま席を外された人には、理由を伝えてから接続を閉じる。
+            const seated = sockets.get(previous);
+            if (!seated) continue;
+            sockets.delete(previous);
+            if (seated.readyState === WebSocket.OPEN) { send(seated,{type:'expired',message:'村主がこの席を外しました。'}); seated.close(); }
           }
         }
         if (msg.type==='talkChannel') {
@@ -294,7 +354,12 @@ export function attachVillageSessions(wss) {
     }
   }, 20_000);
   tick.unref(); ping.unref();
-  return () => { clearInterval(tick); clearInterval(ping); };
+  const stop = () => { clearInterval(tick); clearInterval(ping); };
+  // 止める関数に、村の一覧（鍵なし）と、入る時の一村分の案内（鍵つき）を持たせる。
+  return Object.assign(stop, {
+    villages: () => [...rooms.values()].filter(recruiting).map(villageCard).sort((a,b) => (a.seats-a.players) - (b.seats-b.players)).slice(0,50),
+    village: code => { const r = rooms.get(code); return r && recruiting(r) ? {...villageCard(r), key:r.publicKey} : null; },
+  });
 }
 
 export function startHostedServer(env) {

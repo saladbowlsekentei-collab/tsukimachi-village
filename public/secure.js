@@ -40,13 +40,15 @@ export async function safetyNumber(identity) {
   return Array.from(hash.slice(0,12),v => v.toString(16).padStart(2,'0')).join('').toUpperCase().match(/.{4}/g).join(' ');
 }
 const macAlgorithm = {name:'HMAC',hash:'SHA-256'};
+// 村の鍵から入村の資格を作る時に署名する文。募集する村では、サーバーも預かった鍵をこの文で確かめる。
+export const admissionText = () => text('tsukimachi/admission/1');
 
 export async function newEndpoint(secret,name,identity) {
   if (!/^[\w-]{43}$/.test(secret)) throw Error('招待リンクを確認してください。');
   const raw = decode(secret);
   if (raw.length !== 32 || encode(raw) !== secret) throw Error('招待リンクを確認してください。');
   const membership = await subtle.importKey('raw',raw,macAlgorithm,false,['sign','verify']);
-  const admission = encode(await subtle.sign('HMAC',membership,text('tsukimachi/admission/1')));
+  const admission = encode(await subtle.sign('HMAC',membership,admissionText()));
   const dh = await subtle.generateKey(curve,false,['deriveBits']);
   const peer = {identity:await publicText(identity.publicKey),voice:await publicText(dh.publicKey)};
   const signed = statement(name,peer);

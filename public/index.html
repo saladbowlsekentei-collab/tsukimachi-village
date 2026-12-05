@@ -31,11 +31,24 @@
 <div id="homeScreen">
 <header class="home-header"><a class="home-brand" href="/" aria-label="月待ち村 トップ"><span class="mark" aria-hidden="true">☾</span>月待ち村</a><button id="helpBtn" type="button" class="ghost">遊び方</button></header>
 <main id="home">
-<section class="landscape"><canvas class="scene" aria-hidden="true"></canvas><div class="title-block"><p class="subtitle">招待制のボイス人狼</p><h1>月待ち村</h1><p class="intro">声を聞いて、<br>人狼を見つけよう。</p></div></section>
+<section class="landscape"><canvas class="scene" aria-hidden="true"></canvas><div class="title-block"><p class="subtitle">ブラウザで遊ぶボイス人狼</p><h1>月待ち村</h1><p class="intro">声を聞いて、<br>人狼を見つけよう。</p></div></section>
 <section class="entry"><div class="entry-inner"><h2>村の入口</h2>
-<div class="switch" id="entryTabs" aria-label="入村方法"><button id="createTab" type="button" aria-pressed="true">村をつくる</button><button id="joinTab" type="button" aria-pressed="false">村に入る</button></div>
-<form id="entryForm"><fieldset id="entryFields"><legend class="sr">村の準備と入村</legend>
+<div class="switch" id="entryTabs" aria-label="入村方法"><button id="findTab" type="button" aria-pressed="true">村を探す</button><button id="createTab" type="button" aria-pressed="false">村をつくる</button><button id="joinTab" type="button" aria-pressed="false">招待リンク</button></div>
+<div id="villageBrowser">
+<div class="card-head"><h3 id="villagesTitle">いま遊べる村</h3><button type="button" class="linkbtn" id="refreshVillages">更新</button></div>
+<p class="subtle" id="villagesHint">あと少しで始まる村から順に並びます。押すと、村の決まりを読んでから入れます。</p>
+<ul id="villages" class="village-list" aria-labelledby="villagesTitle"></ul>
+<p id="villagesEmpty" class="empty" hidden>いま参加者を募集している村はありません。「村をつくる」で自分の村を開いて、参加者を募集できます。</p>
+</div>
+<form id="entryForm" hidden><fieldset id="entryFields"><legend class="sr">村の準備と入村</legend>
 <label for="name">ニックネーム</label><input id="name" name="name" autocomplete="nickname" required maxlength="32" placeholder="村で呼ばれたい名前">
+<div id="createKindField"><label for="createKind">だれと遊ぶ？</label><select id="createKind"><option value="friends">友達だけ（招待リンクを渡した人）</option><option value="recruit">参加者を募集する（村の一覧に出す）</option></select></div>
+<div id="createLineupField" hidden>
+<label for="createSize">何人で遊ぶ？</label><select id="createSize"></select>
+<label for="createRecommend">配役</label><select id="createRecommend"></select>
+<p class="subtle" id="createLineupSummary"></p>
+<p class="subtle" id="createKeyNote">募集する村は、決まりを読んだ人が村主の承認なしで待合室に入れます。入る人に渡すため、通話の鍵は運営のサーバーが預かります。友達だけの村は今までどおり、サーバーにも聞こえません。</p>
+</div>
 <div id="createCapacityField">
 <label for="createCapacity">村の定員（任意）</label><select id="createCapacity" aria-describedby="capacityHint"><option value="">今は決めない</option></select>
 <p class="subtle" id="capacityHint">指定しない場合は、村主を含めて20人まで入れます。</p></div>
@@ -78,20 +91,21 @@
 
 <aside id="speakerStrip" class="speaker-strip" aria-label="発言順" hidden>
 <div class="speaker-announcement" role="status" aria-atomic="true"><span id="speakerLabel"></span>
-<strong id="speakerName"></strong><span id="speakerNext"></span></div>
+<strong id="speakerName"></strong><span id="speakerNext"></span><span id="speakerOrder" hidden></span></div>
 <button type="button" class="secondary" id="finishMySpeech" hidden>発言を終える</button><div class="speaker-clock"><small>残り</small><b data-clock>00:00</b></div></aside>
 
 <ol id="lossNotice" class="loss-notice" aria-label="直近の脱落のお知らせ" aria-live="polite" aria-atomic="true" hidden></ol>
 
 <section class="pane" id="view-all" role="tabpanel" aria-labelledby="tab-all">
 <section class="card alert-strip" id="allAlert" hidden></section>
+<p class="card starter-tip" id="starterTip" hidden></p>
 <section class="card" id="newsCard" hidden><div class="card-head"><h2>村の出来事</h2><button type="button" class="linkbtn" id="openVillageHistory">進行履歴を見る →</button></div><ol id="newsFeed" class="village-news" aria-live="polite"></ol></section>
 <section class="card" id="personalCard" hidden><h2>自分に届いた情報</h2><p id="packNames" hidden></p><button type="button" class="secondary" data-open="chat" id="openPrivateChat" hidden>人狼専用チャットを開く</button><h3 id="readingTitle" hidden>あなたの占い・霊能結果</h3><p id="lastReading" hidden></p><details id="earlierReadings" hidden><summary>以前の結果</summary><ul></ul></details></section>
 <section class="card wide" id="miniLineupCard" hidden><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-stage"/></svg>この村の配役</h2><button type="button" class="linkbtn" id="allStageBtn" data-open="stage">進行を開く <span aria-hidden="true">→</span></button></div><p class="subtle" id="miniLineupSummary"></p><div class="lineup-entries" id="miniLineupChips"></div></section>
 <div class="overview-grid">
 <section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>通話</h2><button type="button" class="linkbtn" data-open="voice">通話を開く <span aria-hidden="true">→</span></button></div><ul class="people-mini" id="miniSeats"></ul></section>
 <section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>チャット</h2><button type="button" class="linkbtn" data-open="chat">チャットを開く <span aria-hidden="true">→</span></button></div><div class="feed compact" id="miniChat"></div></section>
-<section class="card wide" id="miniClaimsCard"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表</h2><button type="button" class="linkbtn" data-open="co">CO表を開く <span aria-hidden="true">→</span></button></div><ul class="claim-list" id="miniClaims"></ul><p class="empty" id="miniClaimsEmpty" hidden>まだCOはありません。</p></section>
+<section class="card wide" id="miniClaimsCard"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表</h2><button type="button" class="linkbtn" data-open="co">CO表を開く <span aria-hidden="true">→</span></button></div><ul class="claim-list" id="miniClaims"></ul><p class="empty" id="miniClaimsEmpty" hidden>まだCOはありません。</p><p class="subtle" id="miniCoPlain" hidden>CO表は「自分は占い師です」のように役職を名乗った人の一覧です。本当かどうかは、話を聞いて見きわめます。</p></section>
 
 </div>
 </section>
@@ -115,7 +129,7 @@
 <p id="plannedSeats"></p><p id="stageRules" class="subtle" hidden></p><button id="editCounts" type="button" class="primary">役職と人数を選ぶ</button>
 <div id="plannedRoles" class="planned-roles"></div>
 <div id="lobbyLineupOptions"><label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
-<details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役を見る</summary>
+<details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役から選ぶ</summary>
 <label for="previewSize">何人で遊ぶ例を見る？</label><select id="previewSize"></select>
 <div id="presetComparison"></div></details></div>
 </section>
@@ -133,7 +147,12 @@
 <label for="appealMin">一人ずつ話すのは何人で始めたとき？</label><select id="appealMin"></select>
 <label for="appealSeconds">一人が話せる時間</label><select id="appealSeconds"></select></div>
 <label for="discussionMinutes">昼にみんなで話し合う時間</label><select id="discussionMinutes"></select>
-<label for="extensions">昼を60秒延長できる回数（1・2日目の合計）</label><input id="extensions" type="number" min="0" step="1" required>
+<label for="voteSeconds">夕方の投票時間（秒）</label><input id="voteSeconds" type="number" min="10" max="600" step="1" inputmode="numeric" required>
+<label for="nightSeconds">夜の時間（秒）　人狼の相談と役職の行動</label><input id="nightSeconds" type="number" min="10" max="600" step="1" inputmode="numeric" required>
+<p class="subtle">どちらも10〜600秒で自由に決められます。決選投票も同じ投票時間です。最初の夜（襲撃のない夜）は45秒です。</p>
+<h3>昼を60秒延長できる回数</h3>
+<p class="subtle">日数の区切りごとに、その期間の合計回数を決めます。0回なら延長できません。</p>
+<div class="extension-grid" id="extensionFields"></div>
 <h3>投票と役職のルール</h3>
 <label class="caption-switch"><input type="checkbox" id="showVotes">開票後、誰が誰に投票したか全員に公開する</label>
 <label class="caption-switch"><input type="checkbox" id="powerTimeout">毎回選ぶ能力（占い・護衛・襲撃など）を選ばずに時間切れになると突然死する</label>
@@ -144,7 +163,7 @@
 <div class="moderation-preview"><h3>この設定での進み方</h3><ul id="moderationPreview" aria-live="polite"></ul></div>
 <button class="primary" id="saveModeration">司会設定を保存</button></fieldset></form></section>
 <section class="card" id="soundCard"><h2 class="section-title"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>場面の効果音と案内の声</h2>
-<p class="subtle">夕方から夜に変わるときのオオカミの遠吠えなど、場面の切り替わりを音で知らせます。</p>
+<p class="subtle">夕方から夜に変わるときのオオカミの遠吠えなど、場面の切り替わりを音で知らせます。遠吠えは、イエローストーン国立公園で録音された本物のオオカミの声です（録音：米国国立公園局 National Park Service）。</p>
 <label class="caption-switch"><input type="checkbox" id="sfxSwitch" checked>場面変更の効果音を鳴らす</label>
 <details class="sfx-preview"><summary>効果音を試し聴きする</summary><div class="tool-row" id="sfxButtons"></div></details>
 <p class="subtle">アピールタイムや投票の始まりなどを、執事の声が短く案内します。声はこの端末だけで鳴り、通話には流れません。</p>
@@ -203,6 +222,7 @@
 </div>
 </div>
 <div class="co-intro">
+<p class="subtle" id="coPlain" hidden>CO表は「自分は占い師です」のように役職を名乗った人の一覧です。本当かどうかは、話を聞いて見きわめます。</p>
 <div id="claimSummary" class="chip-row" hidden></div>
 <details class="my-claim">
 <summary>自分のCO・報告</summary>
@@ -252,12 +272,13 @@
 <dialog id="help"><div class="card-head"><h2>遊び方</h2><button type="button" class="secondary" id="closeHelp">閉じる</button></div>
 <ol class="instructions">
 <li><b>友達と集まる</b><p>一人が村全体のボイスをオンかオフにして村をつくり、招待リンクを友達に渡します。オフの村は待合室から感想戦まで文字チャットで遊びます。村主は申請者の端末の確認番号を別の連絡手段で照合して承認します。5〜20人でゲームを始められます。</p></li>
+<li><b>はじめての人と集まる</b><p>トップ画面の「村を探す」には、参加者を募集している村が並びます。村の決まりを読んで「この村に入る」を押すと、村主の承認なしで待合室に入れます。村主は、村を作る時か待合室で「参加者を募集する」を選べます。募集する村は、入る人に渡すために通話の鍵を運営のサーバーが預かります。合わない相手は「通話」で一人ずつ声を消せます。村主は、ゲームが始まる前なら席を外せます。</p></li>
 <li><b>タブで画面を切り替える</b><p>「全体」で場面・通話席・チャット・CO表をまとめて確認し、「進行」「通話」「チャット」「CO表」から各画面を開けます。場面が切り替わるときには効果音が鳴り、夕方から夜にはオオカミの遠吠えが流れます。</p></li>
-<li><b>村を作って配役を組む</b><p>新しい村は全役職が0人です。「役職と人数を選ぶ」で使いたい役職にだけ人数を入れます。参加人数が決まる前に村を作り、一人で配役を途中保存できます。「人数別のおすすめ配役を見る」には参考例があります。</p></li>
+<li><b>村を作って配役を組む</b><p>新しい村は全役職が0人です。「役職と人数を選ぶ」で使いたい役職にだけ人数を入れます。参加人数が決まる前に村を作り、一人で配役を途中保存できます。「人数別のおすすめ配役から選ぶ」で遊ぶ人数を選ぶと、スタンダード・妖狐の村・猫又の村など最大13通りの配役が並び、村主は「この配役にする」を押すだけでその配役にできます。</p></li>
 <li><b>対戦を配信する</b><p>配信ソフトでは「進行」の「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数、残り時間、座席、開票結果に加え、COの変更・撤回と占い・霊能の自己申告が新しい順に映ります。配信者は以前の履歴も開いて映せます。</p></li>
 <li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。「通話」で押している間だけ話すほか、「チャット」での手入力や自分の声の文字起こしでも参加できます。「CO表」には、この村の配役別に名乗った人と占い・霊能の自己申告が並びます。役職名を押すと説明を読めます。</p></li>
 <li><b>夕方は投票する</b><p>投票や役職の行動がある人は「進行」が開きます。「CO表を確認」で見返し、候補を選んで名前付きのボタンで投票してください。全員の行動がそろうと開票します。最多同票の候補は一人30秒ずつ弁明し、候補を絞って再投票します。再び決まらなければ同率の候補から抽選します。投票先を公開する村では「進行」と「CO表」で確認できます。</p></li>
-<li><b>夜は仲間と話す</b><p>「チャット」の上で送信先を選びます。人狼の仲間、親狐とささやく背教者、ゾンビと囁くゾンビ博士は、対戦中いつでも専用の文字チャットで相談できます。恋人には相手ごとの会話が開きます。夜は120秒以内に噛み先を選び、1票から襲撃が成立します。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
+<li><b>夜は仲間と話す</b><p>「チャット」の上で送信先を選びます。人狼の仲間、親狐とささやく背教者、ゾンビと囁くゾンビ博士は、対戦中いつでも専用の文字チャットで相談できます。恋人には相手ごとの会話が開きます。夜は制限時間（村主が変えなければ120秒）のうちに噛み先を選び、1票から襲撃が成立します。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
 <li><b>決着後は感想戦</b><p>全員でCOや結果報告、その夜の実際の襲撃や護衛を見ながら話せます。ボイスを許可した村では全員の通話も開きます。</p></li></ol>
 <h3>配役手帳</h3><label for="guideSearch">役職を探す</label><input id="guideSearch" type="search" placeholder="役職名"><div id="guide"></div><p><a href="/speech-license.txt" target="_blank" rel="noopener">音声認識ソフトウェアのライセンス</a></p></dialog>
 
@@ -265,6 +286,10 @@
 <form id="lineupForm" novalidate>
 <h2 id="lineupTitle">役職と人数を選ぶ</h2>
 <p class="subtle">使いたい役職に人数を入れてください。役職名の横の「？」で、能力の使い方や勝利条件を読めます。</p>
+<details id="recommendPicker" class="compare-lineups"><summary>おすすめ配役から入れる</summary>
+<p class="subtle">人数を選んで配役を押すと、下の人数欄に入ります。「配役を保存」を押すまで、村の配役は変わりません。</p>
+<label for="recommendSize">何人で遊ぶ？</label><select id="recommendSize"></select>
+<div id="recommendChoices"></div></details>
 <label for="roleSearch">役職を探す</label><input id="roleSearch" type="search" placeholder="役職名"><label for="roleGroup">絞り込み</label><select id="roleGroup"></select>
 <div id="roleFields" class="role-fields"></div>
 <p id="noRoles" hidden>条件に合う役職がありません。</p><p id="lineupTotal" aria-live="polite"></p><p class="subtle" id="lineupHint" aria-live="polite"></p>
@@ -281,11 +306,32 @@
 <dialog id="roleGuideDialog" aria-labelledby="roleGuideTitle" aria-describedby="roleGuideSummary">
 <div class="card-head guide-heading"><div><p class="subtle" id="roleGuideKind"></p><h2 id="roleGuideTitle"></h2></div><button type="button" id="closeRoleGuide" class="secondary" autofocus>閉じる</button></div>
 <p id="roleGuideSummary"></p>
+<p id="roleStartTip" class="starter-tip" hidden>ゲームが始まりました。これがあなたの役職です。はじめは聞くだけでも大丈夫。あとで「自分の役職」からいつでも読み返せます。</p>
 <section id="privateRoleTurn" class="private-role-turn" hidden><h3>今できること</h3><p id="roleTurnText"></p><button type="button" class="linkbtn" id="roleGoStage">進行を開く →</button></section>
 <details id="privateRoleNotes" hidden><summary>自分に届いた情報</summary><ul id="roleNotes"></ul></details>
 <div id="mySubGuides"></div>
 <dl class="role-lesson" id="roleLesson"></dl>
 </dialog>
+
+<dialog id="villageDialog" aria-labelledby="villageName">
+<div class="card-head guide-heading"><div><p class="subtle" id="villageHost"></p><h2 id="villageName"></h2></div><button type="button" id="closeVillage" class="secondary">閉じる</button></div>
+<p id="villageNeed" class="village-need"></p>
+<dl class="role-lesson" id="villageRules"></dl>
+<form id="villageForm"><fieldset id="villageFields"><legend class="sr">この村に入る</legend>
+<label for="villageNick">ニックネーム</label><input id="villageNick" autocomplete="nickname" required maxlength="32" placeholder="村で呼ばれたい名前">
+<button class="primary" id="enterVillage">この村に入る</button>
+<p id="villageNote" class="village-note" role="alert" hidden></p>
+<p class="subtle">村主の承認は要りません。ゲームが始まる前なら、村主が席を外すことがあります。この村の通話の鍵は、運営のサーバーが預かっています。</p></fieldset></form>
+</dialog>
+
+<dialog id="recruitDialog" aria-labelledby="recruitTitle"><h2 id="recruitTitle">参加者を募集しますか？</h2>
+<ul class="plain-list">
+<li>トップ画面の「いま遊べる村」に、この村が出ます。</li>
+<li>村の決まりを読んだ人は、村主の承認なしで待合室に入れます。</li>
+<li>入る人に渡すため、この村の通話の鍵を運営のサーバーが預かります。あとで募集を止めても、預けた鍵は取り消せません。</li>
+<li>ゲームが始まる前なら、入ってきた人の席を外せます。</li>
+</ul>
+<div class="tool-row"><button type="button" id="cancelRecruit" class="secondary">やめる</button><button type="button" id="confirmRecruit" class="primary">募集する</button></div></dialog>
 
 <dialog id="verifyDialog"><div class="card-head"><h2>端末の確認番号</h2><button type="button" id="closeVerify" class="secondary">閉じる</button></div><p class="subtle">同じ参加者名の番号を、普段使っている別の連絡手段で照合できます。</p><dl id="fingerprints"></dl></dialog>
 

@@ -1,11 +1,16 @@
-import {draftProblem, faction, lineup, MAX_PLAYERS, presets, roleCounts, roles} from './public/rules.js';
+import {customProblem, draftProblem, extensionBands, faction, lineup, MAX_PLAYERS, presets, roleCounts, roles, seatsIn} from './public/rules.js';
 import {announce, byId, canHear, change, channel, cityMember, companions, devotedTo, enabled, factionChats, firstReadings, fresh, giveReading, groups, initialize, known, knownSubRoles, live, nameOf, note, packMember, pick, remember, selfRole, suppressed, team, tell, wolf} from './role-world.mjs';
 import {actions, allMoves, ballot, openingActions, owesPower, readyVote, setMove, votePower} from './role-actions.mjs';
 import {die, execute, expireUnused, settle, winners, winningSide} from './role-outcomes.mjs';
 import {completeSoberChoices, depart, morning, night, opening} from './role-night.mjs';
 
 export {channel, canHear};
-const duration = {opening:45_000, vote:100_000, defense:30_000, night:120_000, judgment:25_000};
+// 村主が変えられない場面の長さ。投票と夜の長さは司会設定（voteSeconds・nightSeconds）で決まる。
+const duration = {opening:45_000, defense:30_000, judgment:25_000};
+// 昼の60秒延長は、日数の区切り（2日ずつ。最後は7日目以降）ごとに回数を決める。
+const extensionKeys = extensionBands.map(([key])=>key);
+const extensionBand = day => Math.min(extensionKeys.length-1, Math.floor((Math.max(1,day)-1)/2));
+const extensionsLeft = r => r.moderation[extensionKeys[extensionBand(r.day)]]-r.extensionsUsed[extensionBand(r.day)];
 const speakingTurn = phase => phase==='appeal'||phase==='defense';
 const publicSpeech = phase => phase==='day'||speakingTurn(phase);
 // 通信が一瞬切れただけの人は、5秒までは席にいるものとして発言番を飛ばさない。
@@ -14,7 +19,7 @@ export const minimum = preset => preset === 'fox' ? 7 : 5;
 function roundData(){
   return {winner:'',victors:[],choices:new Map(),moves:new Map(),runoff:[],log:[],pending:[],deaths:[],
     executed:null,elderLost:false,curseDay:-1,sickNight:-1,banked:0,ballotExtras:[],enemyBallots:[],continuation:null,resume:null,
-    appealQueue:[],chat:[],chatSerial:0,votes:[],reports:[],recap:[],news:[],extensionsUsed:0};
+    appealQueue:[],appealTotal:0,chat:[],chatSerial:0,votes:[],reports:[],recap:[],news:[],extensionsUsed:extensionKeys.map(()=>0)};
 }
 function checkCapacity(capacity, occupied = 0) {
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_PLAYERS) throw Error('定員は1〜20人から選んでください。');
@@ -23,12 +28,16 @@ function checkCapacity(capacity, occupied = 0) {
 export function newRoom(code,voiceEnabled=true,{capacity=MAX_PLAYERS}={}) {
   if(typeof voiceEnabled!=='boolean')throw Error('村のボイス設定を確認してください。');
   checkCapacity(capacity);
-  return {code,voiceEnabled,capacity,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{},
-    moderation:{appeals:'off',minPlayers:5,seconds:60,discussion:4,extensions:0,showVotes:true,powerTimeout:false,afterlifeChat:true,afterlifeVoice:false}, ...roundData()};
+  // open＝いま参加者を募集している。public＝一度でも募集した村（通話の鍵をサーバーが預かっている）。
+  return {code,voiceEnabled,capacity,open:false,public:false,phase:'lobby',turn:0,day:0,deadline:0,host:null,players:[],preset:'custom',customCounts:{},
+    moderation:{appeals:'off',minPlayers:5,seconds:60,discussion:4,voteSeconds:100,nightSeconds:120,
+      extensions:0,extensions3:0,extensions5:0,extensions7:0,showVotes:true,powerTimeout:false,afterlifeChat:true,afterlifeVoice:false}, ...roundData()};
 }
+// 募集している村は、配役の人数で締め切る（定員が大きくても、始められる人数までしか入れない）。
+export const seatLimit = room => room.open ? Math.min(room.capacity, seatsIn(room.customCounts) || room.capacity) : room.capacity;
 export function checkNewPlayer(room, name) {
   if (room.phase !== 'lobby') throw Error('この村ではすでにゲームが始まっています。');
-  if (room.players.length >= room.capacity) throw Error('この村は満員です。');
+  if (room.players.length >= seatLimit(room)) throw Error('この村は満員です。');
   if (typeof name !== 'string' || !name.trim() || [...name.trim()].length > 16 || /[\p{Cc}\p{Cf}]/u.test(name)) throw Error('名前は1〜16文字で入力してください。');
   name = name.trim();
   if (room.players.some(p => p.name === name)) throw Error('同じ名前の参加者がいます。別の名前を入力してください。');
@@ -48,7 +57,8 @@ function phase(r,next,now) {
   if(next==='night')for(const p of r.players.filter(p=>p.fx.stolenMask)){
     delete p.fx.stolenMask;tell(p,'あなたの役職は盗まれました。');
   }
-  const ms=next==='appeal'?r.moderation.seconds*1000:next==='day'?r.moderation.discussion*60_000:duration[next];
+  const m=r.moderation;
+  const ms=next==='appeal'?m.seconds*1000:next==='day'?m.discussion*60_000:next==='vote'?m.voteSeconds*1000:next==='night'?m.nightSeconds*1000:duration[next];
   r.deadline=ms?now+ms:0;
 }
 function nextSpeaker(r,now,mode) {
@@ -68,6 +78,7 @@ function dawn(r,now) {
   const mode=r.moderation.appeals;
   const scheduled=mode==='daily' || (mode==='first' && r.day===1);
   r.appealQueue=scheduled && r.players.length>=r.moderation.minPlayers?live(r).filter(p=>present(p,now)).map(p=>p.id):[];
+  r.appealTotal=r.appealQueue.length;
   nextSpeaker(r,now,'appeal');
   note(r,r.day+'日目の朝になりました。');morning(r);
 }
@@ -146,7 +157,7 @@ function resolveVote(r,now) {
     r.runoff=tied;r.ballotExtras=extras;r.enemyBallots=[...noncityVotes];
     round.result='同票で決選へ：'+tied.map(id=>byId(r,id).name).join('、');
     note(r,round.result);remember(r,round.result);announce(r,round.result);
-    r.appealQueue=[...tied].sort((a,b)=>a-b);
+    r.appealQueue=[...tied].sort((a,b)=>a-b);r.appealTotal=tied.length;
     nextSpeaker(r,now,'defense');after(r,'hold',now);return;
   }
   r.executed=null;
@@ -340,20 +351,40 @@ export function act(room,p,msg,now) {
   if (room.host !== p.id) throw Error('村主だけが操作できます。');
   if(msg.type==='cut' && room.deadline)return finishTimedPhase(room,now);
   if(msg.type==='scene')return forceScene(room,msg.phase,now);
-  if(msg.type==='extend' && room.phase==='day' && room.day<=2 && room.extensionsUsed<room.moderation.extensions){
-    room.extensionsUsed++;room.deadline+=60_000;return;
+  if(msg.type==='extend' && room.phase==='day' && extensionsLeft(room)>0){
+    room.extensionsUsed[extensionBand(room.day)]++;room.deadline+=60_000;return;
   }
   // 退出を押さずにタブを閉じた人は同じ席に戻れない。待合室では村主がその席を外して始められる。
   if (msg.type === 'unseat' && room.phase === 'lobby') {
     const target = byId(room, msg.target);
     if (!target || target === p) throw Error('外す席を確認してください。');
-    if (target.connected) throw Error('接続中の参加者の席は外せません。');
+    // 募集した村では知らない人が入るので、始まる前なら接続中の席も外せる。友達だけの村は離席中の席だけ。
+    if (target.connected && !room.public) throw Error('接続中の参加者の席は外せません。');
     leave(room, target, now);
     return;
   }
   if (msg.type === 'capacity' && room.phase === 'lobby') {
     checkCapacity(msg.capacity, room.players.length);
+    if (room.open && msg.capacity < seatsIn(room.customCounts)) throw Error('募集中は、定員を配役の人数（'+seatsIn(room.customCounts)+'人）より少なくできません。');
     room.capacity = msg.capacity;
+    return;
+  }
+  // 参加者の募集。募集中は村の一覧に出て、承認なしで待合室に入れる（通話の鍵の預かりは server.mjs）。
+  if (msg.type === 'recruit' && room.phase === 'lobby') {
+    if (typeof msg.open !== 'boolean') throw Error('募集の設定を確認してください。');
+    if (msg.open) {
+      const issue = customProblem(room.customCounts);
+      if (issue) throw Error('募集する前に配役を決めてください。' + issue);
+      if (seatsIn(room.customCounts) < room.players.length) throw Error('いまの参加者より少ない配役では募集できません。');
+      // 募集中は配役の人数で締め切るので、定員がそれより少ないと、そろう前に満員になってしまう。
+      if (seatsIn(room.customCounts) > room.capacity) throw Error('定員（'+room.capacity+'人）より多い配役では募集できません。定員を増やすか、配役を減らしてください。');
+      if (!room.public) {
+        room.public = true;
+        // 知らない人同士は話し出しにくいので、はじめて募集する時に「初日の朝だけ席順で一人ずつ」にする。
+        if (room.moderation.appeals === 'off') room.moderation = {...room.moderation, appeals:'first', minPlayers:5};
+      }
+    }
+    room.open = msg.open;
     return;
   }
   if(msg.type==='roomVoice' && room.phase==='lobby'){
@@ -366,14 +397,17 @@ export function act(room,p,msg,now) {
   }
   if(msg.type==='moderation' && room.phase==='lobby'){
     const {appeals,minPlayers=room.moderation.minPlayers,seconds,discussion}=msg;
-    const {showVotes=room.moderation.showVotes,powerTimeout=room.moderation.powerTimeout,extensions=room.moderation.extensions,
+    const {showVotes=room.moderation.showVotes,powerTimeout=room.moderation.powerTimeout,
+      voteSeconds=room.moderation.voteSeconds,nightSeconds=room.moderation.nightSeconds,
       afterlifeChat=room.moderation.afterlifeChat,afterlifeVoice=room.moderation.afterlifeVoice}=msg;
+    const extensions=Object.fromEntries(extensionKeys.map(key=>[key,msg[key]===undefined?room.moderation[key]:msg[key]]));
     if(![showVotes,powerTimeout,afterlifeChat,afterlifeVoice].every(v=>typeof v==='boolean'))throw Error('村の設定を確認してください。');
-    if(!Number.isSafeInteger(extensions)||extensions<0)throw Error('延長回数は0以上の整数で指定してください。');
+    if(Object.values(extensions).some(n=>!Number.isSafeInteger(n)||n<0))throw Error('延長回数は0以上の整数で指定してください。');
+    if(![voteSeconds,nightSeconds].every(n=>Number.isInteger(n)&&n>=10&&n<=600))throw Error('投票と夜の時間は10〜600秒で指定してください。');
     const validSize=Number.isInteger(minPlayers) && minPlayers>=5 && minPlayers<=MAX_PLAYERS;
     const validMinutes=Number.isInteger(discussion) && discussion>=1 && discussion<=10;
     if(!validSize || !validMinutes || !['off','first','daily'].includes(appeals) || ![60,90,120,150,180].includes(seconds))throw Error('司会設定の人数・時間・進行を確認してください。');
-    room.moderation={appeals,minPlayers,seconds,discussion,extensions,showVotes,powerTimeout,afterlifeChat,afterlifeVoice};return;
+    room.moderation={appeals,minPlayers,seconds,discussion,voteSeconds,nightSeconds,...extensions,showVotes,powerTimeout,afterlifeChat,afterlifeVoice};return;
   }
   if (msg.type === 'start' && room.phase === 'lobby') return start(room, now);
   if (msg.type === 'preset' && room.phase === 'lobby' && typeof msg.preset === 'string' && Object.hasOwn(presets, msg.preset)) {
@@ -382,6 +416,12 @@ export function act(room,p,msg,now) {
       roleCounts(lineup(Math.max(minimum(msg.preset), room.players.length), msg.preset));
     const issue = draftProblem(counts);
     if (issue) throw Error(issue);
+    if (room.open) {
+      // 募集中の村は一覧に出ているので、始められない配役や、いまの人数より少ない配役にはできない。
+      const blocked = customProblem(counts) || (seatsIn(counts) < room.players.length ? 'いまの参加者より少ない配役にはできません。' : '') ||
+        (seatsIn(counts) > room.capacity ? '定員（'+room.capacity+'人）より多い配役にはできません。' : '');
+      if (blocked) throw Error('募集中は、始められる配役だけ保存できます。' + blocked);
+    }
     room.customCounts = {...counts};
     room.preset = 'custom';
     return;
@@ -397,9 +437,10 @@ export function act(room,p,msg,now) {
 }
 export function view(r,p) {
   const ended=r.phase==='ended', play=!!p.role, options=actions(r,p), night=['night','opening'].includes(r.phase);
-  return {code:r.code,voiceEnabled:r.voiceEnabled,capacity:r.capacity,phase:r.phase,turn:r.turn,day:r.day,deadline:r.deadline,host:r.host,preset:r.preset,customCounts:r.customCounts,
+  return {code:r.code,voiceEnabled:r.voiceEnabled,capacity:r.capacity,open:!!r.open,public:!!r.public,phase:r.phase,turn:r.turn,day:r.day,deadline:r.deadline,host:r.host,preset:r.preset,customCounts:r.customCounts,
     catalogVersion:3,winner:r.winner,log:r.log,chat:r.chat,moderation:r.moderation,appealQueue:speakingTurn(r.phase)?r.appealQueue:[],
-    news:r.news,extensionsUsed:r.extensionsUsed,readings:p.readings,
+    appealTotal:speakingTurn(r.phase)?r.appealTotal:0,
+    news:r.news,extensionsLeft:Math.max(0,extensionsLeft(r)),readings:p.readings,
     pack:packMember(r,p)?r.players.filter(o=>packMember(r,o)).map(o=>o.id):[],
     factionChats:factionChats(r,p),
     packVotes:r.phase==='night' && packMember(r,p)?allMoves(r).filter(m=>['attack','pierce'].includes(m.id) && packMember(r,byId(r,m.actor))).map(m=>({from:m.actor,targets:m.ids})):[],

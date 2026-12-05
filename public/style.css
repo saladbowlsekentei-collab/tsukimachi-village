@@ -60,7 +60,7 @@ ul,ol{list-style:none;padding:0}
 .switch button{width:50%;font-size:.96rem;min-height:44px;border-radius:6px;font-weight:650}
 .switch [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 4px #18373328}
 .entry label,#lineupDialog label,#help label,#moderationForm label:not(.caption-switch),#lineupCard label,#actionBody label{display:block;font-size:.9rem;font-weight:700;margin:.85rem 0 .35rem}
-.entry input,.entry select,#lineupDialog input,#lineupDialog select,#help input,#moderationForm select,#extensions,#sceneTarget,#coDay,#lineupCard select,#actionBody select,#actionBody input,#allAlert input{border:1px solid #b8c7b7;border-radius:.45rem;padding:.62rem .75rem;background:#fffefb;color:var(--ink);width:100%;min-height:44px}
+.entry input,.entry select,#lineupDialog input,#lineupDialog select,#help input,#moderationForm select,#moderationForm input[type=number],#sceneTarget,#coDay,#lineupCard select,#actionBody select,#actionBody input,#allAlert input{border:1px solid #b8c7b7;border-radius:.45rem;padding:.62rem .75rem;background:#fffefb;color:var(--ink);width:100%;min-height:44px}
 .entry input::placeholder{color:#647267}
 #code{letter-spacing:.04em}
 .hint{color:var(--muted);font-size:.89rem;line-height:1.65;margin-top:.65rem}
@@ -213,6 +213,9 @@ ul,ol{list-style:none;padding:0}
 #joinRequests>div{padding:.7rem 0;border-top:1px solid var(--line);display:grid;gap:.4rem}
 #joinRequests>div:first-child{border-top:0;padding-top:0}
 #moderationFields{border:0;margin:0;padding:0;min-width:0}
+.extension-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.2rem .6rem}
+#moderationForm .extension-grid label{margin-top:.45rem;font-weight:600}
+@media (max-width:520px){.extension-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #moderationFields h3{font-family:inherit;font-size:.92rem;line-height:1.5;margin:1rem 0 .3rem}
 #appealOptions{border-left:3px solid var(--line);padding:.6rem 0 0 .8rem}
 .moderation-preview{margin-top:1rem;padding:.75rem .9rem;border-radius:.55rem;background:#eff2e9}
@@ -247,6 +250,16 @@ ul,ol{list-style:none;padding:0}
 .compare-lineups dt{font-size:.9rem;font-weight:700;margin-top:.55rem}
 .compare-lineups dd{margin:.1rem 0 0;font-size:.88rem;color:var(--muted)}
 #presetComparison>p{font-weight:700;margin-top:.7rem;font-size:.92rem}
+#presetComparison>p.subtle{font-weight:400;margin-top:.2rem;font-size:.86rem}
+.recommend-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.55rem;margin:.55rem 0 .7rem}
+.recommend-item{display:flex;flex-direction:column;align-items:flex-start;background:#eff2e9;border-radius:.55rem;padding:.65rem .85rem}
+.recommend-item h3{font:700 .95rem/1.5 var(--sans);margin:0}
+.recommend-item p{font-size:.85rem;color:var(--muted);margin:.15rem 0 0}
+.recommend-item .recommend-roles{color:var(--ink);margin-bottom:.5rem}
+.recommend-roles span{white-space:nowrap}
+.recommend-item button{margin-top:auto}
+.recommend-item .recommend-current{margin-top:auto;font-weight:700;color:var(--pine)}
+#recommendPicker{margin-top:.9rem}
 
 /* Vote rounds & recap */
 #voteRounds details{border-top:1px solid var(--line);padding:.45rem 0;overflow-wrap:anywhere}
@@ -786,3 +799,42 @@ dialog dd{margin:0}
 @media(max-width:680px){
   #ballotCoDialog{inset:auto 0 0;width:100%;max-width:100%;margin:0;max-height:84dvh;border-radius:1rem 1rem 0 0;padding-bottom:calc(.75rem + env(safe-area-inset-bottom))}
 }
+
+/* 村を探す・参加者を募集する村 */
+.switch button{flex:1;width:auto;padding-inline:.3rem}
+#villageBrowser .card-head{margin-bottom:.3rem}
+#villageBrowser h3{margin:0}
+.village-list{display:grid;gap:.7rem;margin-top:.8rem}
+.village-card{border:1px solid var(--line);border-radius:.7rem;padding:.8rem .9rem;display:grid;gap:.5rem;background:#fff}
+.village-head,.village-foot{display:flex;align-items:center;justify-content:space-between;gap:.5rem .6rem;flex-wrap:wrap}
+.village-head b{font:700 1.08rem/1.4 var(--serif);letter-spacing:.02em}
+.village-need{display:inline-block;border-radius:.4rem;padding:.12rem .55rem;font-size:.82rem;font-weight:700;background:var(--sage);color:#2b3f55;white-space:nowrap}
+.village-need.soon{background:#742d3d;color:#fff}
+.village-card .chip-row{margin-top:0;gap:.3rem}
+.village-card .chip{font-weight:500}
+.entry .village-card .primary{width:auto;min-height:40px;margin-top:0}
+#villagesEmpty{margin-top:.8rem;line-height:1.7}
+#createLineupField .subtle{margin-top:.55rem;line-height:1.65}
+#villageDialog{max-width:32rem}
+#villageDialog fieldset{border:0;padding:0;margin:0;min-width:0}
+#villageDialog label{display:block;font-size:.9rem;font-weight:700;margin:.85rem 0 .35rem}
+#villageDialog input{border:1px solid #b8c7b7;border-radius:.45rem;padding:.62rem .75rem;background:#fffefb;color:var(--ink);width:100%;min-height:44px}
+#villageDialog form .primary{width:100%;margin-top:1rem;min-height:48px}
+#villageDialog form .subtle{margin-top:.7rem;line-height:1.65}
+#villageDialog p.village-need{margin-top:.9rem}
+#villageDialog dd{color:var(--ink)}
+.role-link{cursor:pointer;margin:.2rem .3rem .1rem 0;min-height:34px}
+.role-link:hover{border-color:#768ba0}
+.village-note{color:#8b2f3c;font-weight:700;font-size:.9rem;margin-top:.6rem}
+.plain-list{margin:.8rem 0 1.1rem;display:grid;gap:.45rem}
+.plain-list li{position:relative;padding-left:1.1rem;font-size:.94rem;line-height:1.65}
+.plain-list li::before{content:"・";position:absolute;left:0}
+.starter-tip{background:#f2f0fa;border:1px solid #d6d0ec;border-radius:.6rem;padding:.6rem .85rem;font-size:.92rem;line-height:1.65;box-shadow:none}
+#roleStartTip{margin:.85rem 1.2rem 0}
+.seat-mute{border:1px solid var(--line);border-radius:.4rem;min-height:32px;padding:.1rem .65rem;font-size:.76rem;font-weight:650;background:var(--paper);margin-top:.15rem}
+.seat-mute:hover{border-color:#768ba0}
+.seat-mute[aria-pressed=true]{background:#742d3d;border-color:#742d3d;color:#fff}
+#actionBody details{margin-top:.6rem}
+#actionBody details .tool-row{margin-top:.45rem;justify-content:space-between}
+#speakerOrder{font-size:.84rem;font-weight:700;white-space:nowrap;border:1px solid currentColor;border-radius:.4rem;padding:.02rem .5rem;opacity:.92}
+@media(max-width:740px){#speakerOrder{display:inline-block;margin-top:.2rem}}

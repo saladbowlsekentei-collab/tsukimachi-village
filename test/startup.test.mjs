@@ -44,3 +44,28 @@ test('Render web services use the assigned public origin and port', t => {
   assert.deepEqual(listen.mock.calls[0].arguments.slice(0,2), [10000,'0.0.0.0']);
   server.close();
 });
+
+test('the village list and a single village are served as uncached JSON, and an unknown village is not found',async t=>{
+  const server=makeServer('https://village.example.invalid');
+  t.after(()=>server.close());
+  async function get(path,host='village.example.invalid',method='GET'){
+    let status, headers, body=Buffer.alloc(0);
+    const response=new Writable({write(chunk,encoding,done){body=Buffer.concat([body,chunk]);done();}});
+    response.writeHead=(code,values)=>{status=code;headers=values;return response;};
+    await server.listeners('request')[0]({url:path,headers:{host},method},response);
+    return {status,headers,body};
+  }
+  const list=await get('/villages');
+  assert.equal(list.status,200);
+  assert.match(list.headers['Content-Type'],/^application\/json/);
+  assert.equal(list.headers['Cache-Control'],'no-store');
+  assert.equal(list.headers['Content-Length'],list.body.length);
+  assert.deepEqual(JSON.parse(list.body),{villages:[]});
+  for(const path of ['/village','/village?v=ZZZZ22','/village?v=']){
+    const missing=await get(path);
+    assert.equal(missing.status,404);
+    assert.match(JSON.parse(missing.body).message,/募集していません/);
+  }
+  assert.equal((await get('/villages','other.example.invalid')).status,403);
+  assert.equal((await get('/villages','village.example.invalid','POST')).status,403);
+});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { act, addPlayer, advance, canHear, leave, newRoom, view } from '../game.mjs';
-import { lineup, roleCounts } from '../public/rules.js';
+import { act, addPlayer, advance, canHear, leave, newRoom, seatLimit, view } from '../game.mjs';
+import { customProblem, extensionBands, lineup, recommendationOf, recommendations, recommended, roleCounts, roles, seatsIn, villageTitle } from '../public/rules.js';
 
 const roomOf = (n=9) => {
   const r = newRoom('TEST23');
@@ -542,6 +542,109 @@ test('a host can cut early without a timeout penalty, jump phases, and extend th
   r.moderation.extensions=5;assert.throws(()=>action(r,host,'extend'));
 });
 
+test('every recommended lineup fits its head count, differs from the others, and plays to an end',()=>{
+  assert(recommendations.length>=10);
+  assert.equal(new Set(recommendations.map(([id])=>id)).size,recommendations.length);
+  for(const [id,name,note,min] of recommendations)assert(/^[a-z]+$/.test(id) && name && note.endsWith('。') && min>=5 && min<=9,id);
+  assert.equal(recommended('unknown',9),null);
+  for(const bad of [4,21,7.5,'9',null])assert.equal(recommended('standard',bad),null);
+  for(let n=5;n<=20;n++){
+    const seen=new Map();
+    for(const [id,,,min] of recommendations){
+      const counts=recommended(id,n);
+      if(n<min){assert.equal(counts,null,id+n);continue;}
+      assert(counts,id+n);
+      assert.equal(seatsIn(counts),n,id+n);
+      assert.equal(customProblem(counts,n),'',id+n);
+      assert(Object.keys(counts).every(role=>Object.hasOwn(roles,role)));
+      const key=JSON.stringify(counts);
+      assert(!seen.has(key),n+'人で'+id+'と'+seen.get(key)+'が同じ配役');seen.set(key,id);
+      // 画面と同じ形（0人の役職を除く）で保存し、誰も操作しなくても決着まで進む。
+      const r=roomOf(n), host=r.players[0];
+      action(r,host,'preset',{preset:'custom',counts:Object.fromEntries(Object.entries(counts).filter(([,v])=>v))});
+      assert.deepEqual(roleCounts(lineup(n,'custom',r.customCounts)),counts);
+      action(r,host,'start');
+      let now=1000;
+      for(let step=0;step<400 && r.phase!=='ended';step++){now=Math.max(now+1,r.deadline);advance(r,now);}
+      assert.equal(r.phase,'ended',id+n);
+    }
+    // 5人でも4通り、9人からは全部の配役を選べる。
+    assert(seen.size>=4);
+    if(n>=9)assert.equal(seen.size,recommendations.length);
+  }
+  // おなじみの3つは、これまでの人数別の例と同じ配役のまま（妖狐の村は14人から背徳者が加わる）。
+  for(const n of [5,9,13,20])for(const id of ['standard','baker'])assert.deepEqual(recommended(id,n),roleCounts(lineup(n,id)));
+  for(const n of [7,10,13])assert.deepEqual(recommended('fox',n),roleCounts(lineup(n,'fox')));
+  assert.equal(recommended('fox',14)['背徳者'],1);
+});
+
+test('the host sets the vote and night lengths freely, and both default to 100 and 120 seconds',()=>{
+  const r=standardRoom(5), [host,guest]=r.players;
+  assert.equal(r.moderation.voteSeconds,100);assert.equal(r.moderation.nightSeconds,120);
+  assert.throws(()=>action(r,guest,'moderation',{...r.moderation,voteSeconds:60}),/村主/);
+  for(const bad of [9,601,45.5,'60',null,NaN]){
+    assert.throws(()=>action(r,host,'moderation',{...r.moderation,voteSeconds:bad}),/10〜600秒/);
+    assert.throws(()=>action(r,host,'moderation',{...r.moderation,nightSeconds:bad}),/10〜600秒/);
+  }
+  assert.equal(r.moderation.voteSeconds,100);
+  // 古い画面は新しい項目を送ってこない。その時は今の値を保つ。
+  action(r,host,'moderation',{...r.moderation,voteSeconds:45,nightSeconds:200});
+  action(r,host,'moderation',{appeals:'off',seconds:60,discussion:2});
+  assert.equal(r.moderation.voteSeconds,45);assert.equal(r.moderation.nightSeconds,200);assert.equal(r.moderation.discussion,2);
+  assert.equal(view(r,guest).moderation.voteSeconds,45);
+  action(r,host,'start');assert.equal(r.phase,'day');assert.equal(r.deadline,121_000);
+  action(r,host,'vote');assert.equal(r.phase,'vote');assert.equal(r.deadline,46_000);
+  // 同票の決選投票も同じ長さ。弁明は一人30秒のまま。
+  const [a,b,c,d,e]=r.players;
+  for(const [voter,target] of [[a,b],[b,a],[c,a],[d,b]])action(r,voter,'choose',{target:target.id});
+  action(r,e,'choose',{target:c.id});
+  assert.equal(r.phase,'defense');assert.equal(r.deadline,31_000);
+  action(r,host,'nextSpeaker');action(r,host,'nextSpeaker');
+  assert(r.phase==='vote' && r.runoff.length);assert.equal(r.deadline,46_000);
+  // 夜は決めた長さになる。対戦が始まったら変えられない。
+  action(r,host,'scene',{phase:'night'});assert.equal(r.phase,'night');assert.equal(r.deadline,201_000);
+  assert.throws(()=>action(r,host,'moderation',{...r.moderation,nightSeconds:60}));
+  // 再戦しても設定は残る。
+  r.phase='ended';action(r,host,'again');
+  assert.equal(r.moderation.voteSeconds,45);assert.equal(r.moderation.nightSeconds,200);
+});
+
+test('day extensions are budgeted per span of days: 1-2, 3-4, 5-6, and 7 onward',()=>{
+  const lobby=standardRoom(5), boss=lobby.players[0];
+  assert.deepEqual(extensionBands.map(([key])=>lobby.moderation[key]),[0,0,0,0]);
+  for(const [key] of extensionBands)for(const bad of [-1,1.5,'2',null,NaN]){
+    assert.throws(()=>action(lobby,boss,'moderation',{...lobby.moderation,[key]:bad}),/延長回数/);
+  }
+  action(lobby,boss,'moderation',{...lobby.moderation,extensions:1,extensions3:2,extensions5:0,extensions7:3});
+  action(lobby,boss,'moderation',{appeals:'off',seconds:60,discussion:4});
+  assert.deepEqual(extensionBands.map(([key])=>lobby.moderation[key]),[1,2,0,3]);
+
+  const r=fixture(['wolf','seer','citizen','citizen','citizen'],'day'), [host,guest]=r.players;
+  Object.assign(r.moderation,{extensions:1,extensions3:2,extensions5:0,extensions7:3});
+  const left=()=>view(r,guest).extensionsLeft;
+  const extend=()=>{const before=r.deadline;action(r,host,'extend');assert.equal(r.deadline,before+60_000);};
+  const day=n=>{r.day=n;r.phase='day';};
+  // 1・2日目は合わせて1回。1日目に使うと2日目には残らない。
+  assert.equal(left(),1);extend();assert.equal(left(),0);assert.throws(()=>action(r,host,'extend'));
+  day(2);assert.equal(left(),0);assert.throws(()=>action(r,host,'extend'));
+  // 3・4日目は合わせて2回。前の区切りの使い残しや使い切りは持ち越さない。
+  day(3);assert.equal(left(),2);extend();
+  day(4);assert.equal(left(),1);extend();assert.throws(()=>action(r,host,'extend'));
+  // 0回の区切りでは延長できない。
+  day(5);assert.equal(left(),0);assert.throws(()=>action(r,host,'extend'));
+  day(6);assert.throws(()=>action(r,host,'extend'));
+  // 7日目から後は、何日目でも同じ3回を分け合う。
+  day(7);assert.equal(left(),3);extend();
+  day(9);assert.equal(left(),2);extend();
+  day(12);assert.equal(left(),1);extend();assert.equal(left(),0);assert.throws(()=>action(r,host,'extend'));
+  // 昼以外では延長できない。村主以外も延長できない。
+  r.extensionsUsed[3]=0;assert.throws(()=>action(r,guest,'extend'),/村主/);
+  r.phase='vote';assert.throws(()=>action(r,host,'extend'));
+  // 再戦すると使った回数は戻る。
+  r.phase='ended';action(r,host,'again');
+  assert.deepEqual(r.extensionsUsed,[0,0,0,0]);assert.equal(view(r,host).extensionsLeft,1);
+});
+
 test('a single wolf vote suffices and the wolf-only audience is private across all turns',()=>{
   const r=fixture(['wolf','wolf','wolf','citizen','ささやく狂人','citizen','citizen','citizen','citizen','citizen']);
   const [a,b,c,villager,ally,prey]=r.players;
@@ -608,4 +711,106 @@ test('発言中の通信が一瞬切れても5秒までは発言番を飛ばさ�
   assert.equal(advance(r,35_000),true);assert.deepEqual(r.appealQueue,[2,3]);
   assert.equal(advance(r,36_000),false);
   assert.equal(advance(r,39_000),true);assert.deepEqual(r.appealQueue,[3]);
+});
+
+test('募集する村は配役が決まってから開き、配役の人数で締め切り、初日の朝を席順にする',()=>{
+  const room=newRoom('TEST23');
+  const host=addPlayer(room,'村主'), guest=addPlayer(room,'友達');
+  assert.equal(view(room,host).open,false);assert.equal(view(room,host).public,false);
+  assert.throws(()=>action(room,guest,'recruit',{open:true}),/村主/);
+  assert.throws(()=>action(room,host,'recruit',{open:'yes'}),/募集の設定/);
+  assert.throws(()=>action(room,host,'recruit',{open:true}),/配役を決めて/);
+  action(room,host,'preset',{preset:'custom',counts:{wolf:1,citizen:1}});
+  assert.throws(()=>action(room,host,'recruit',{open:true}),/配役を決めて/);
+  assert.equal(room.public,false);assert.equal(room.moderation.appeals,'off');
+  const counts=recommended('standard',6);
+  action(room,host,'preset',{preset:'custom',counts});
+  assert.equal(seatLimit(room),20);
+  action(room,host,'recruit',{open:true});
+  assert.deepEqual([room.open,room.public,room.moderation.appeals,room.moderation.minPlayers],[true,true,'first',5]);
+  assert.equal(seatLimit(room),6);
+  // 募集中は、始められない配役や、いまの人数より少ない配役を保存できない。
+  assert.throws(()=>action(room,host,'preset',{preset:'custom',counts:{}}),/募集中/);
+  assert.throws(()=>action(room,host,'preset',{preset:'custom',counts:{wolf:2,citizen:2}}),/募集中/);
+  for(const name of ['三人目','四人目','五人目','六人目'])addPlayer(room,name);
+  assert.throws(()=>addPlayer(room,'七人目'),/満員/);
+  assert.throws(()=>action(room,host,'preset',{preset:'custom',counts:recommended('standard',5)}),/少ない配役/);
+  assert.deepEqual(room.customCounts,counts);
+  // 村主が朝の進め方を変えたあとは、募集を止めて開き直しても上書きしない。
+  action(room,host,'moderation',{appeals:'off',minPlayers:5,seconds:60,discussion:4});
+  action(room,host,'recruit',{open:false});
+  assert.deepEqual([room.open,room.public,seatLimit(room)],[false,true,20]);
+  action(room,host,'recruit',{open:true});
+  assert.equal(room.moderation.appeals,'off');
+  action(room,host,'moderation',{appeals:'first',minPlayers:5,seconds:60,discussion:4});
+  for(const p of room.players)p.connected=true;
+  action(room,host,'start');
+  assert.equal(room.phase,'appeal');
+  assert.throws(()=>action(room,host,'recruit',{open:false}));
+  // 席順の発言では、全体の人数が変わらないので「自分は何番目か」を数えられる。
+  const last=room.players[5];
+  assert.deepEqual([view(room,last).appealQueue.length,view(room,last).appealTotal],[6,6]);
+  action(room,host,'nextSpeaker');
+  assert.deepEqual([view(room,last).appealQueue,view(room,last).appealTotal],[[2,3,4,5,6],6]);
+  for(let i=0;i<5;i++)action(room,host,'nextSpeaker');
+  assert.equal(room.phase,'day');assert.equal(view(room,last).appealTotal,0);
+  // もう一局でも募集の設定は残り、配役の人数で締め切る。
+  room.phase='ended';action(room,host,'again');
+  assert.deepEqual([room.open,room.public,seatLimit(room)],[true,true,6]);
+});
+
+test('募集した村では開始前に接続中の席を外せ、友達だけの村では離席中の席だけ外せる',()=>{
+  const friends=standardRoom(5), open=standardRoom(5);
+  for(const p of [...friends.players,...open.players])p.connected=true;
+  assert.throws(()=>action(friends,friends.players[0],'unseat',{target:2}),/接続中/);
+  action(open,open.players[0],'recruit',{open:true});
+  assert.throws(()=>action(open,open.players[1],'unseat',{target:3}),/村主/);
+  assert.throws(()=>action(open,open.players[0],'unseat',{target:1}),/外す席/);
+  action(open,open.players[0],'unseat',{target:2});
+  assert.deepEqual(open.players.map(p=>p.id),[1,3,4,5]);
+  // 募集を止めたあとも、入ってきた人を外せる。
+  action(open,open.players[0],'recruit',{open:false});
+  action(open,open.players[0],'unseat',{target:3});
+  assert.deepEqual(open.players.map(p=>p.id),[1,4,5]);
+  // 始まったあとは外せない。
+  const playing=standardRoom(5);
+  for(const p of playing.players)p.connected=true;
+  action(playing,playing.players[0],'recruit',{open:true});action(playing,playing.players[0],'start');
+  assert.throws(()=>action(playing,playing.players[0],'unseat',{target:2}));
+  assert.equal(playing.players.length,5);
+});
+
+test('配役から村の呼び名が決まり、5人のスタンダードは「はじめての5人村」になる',()=>{
+  assert.equal(villageTitle(recommended('standard',5)),'はじめての5人村');
+  assert.equal(villageTitle(recommended('standard',9)),'スタンダード 9人村');
+  assert.equal(villageTitle(recommended('fox',7)),'妖狐の村 7人村');
+  assert.equal(villageTitle({wolf:1,citizen:4}),'カスタム配役 5人村');
+  assert.equal(recommendationOf({}),null);
+  for(const [id,name,,min] of recommendations)for(let n=min;n<=20;n++){
+    const found=recommendationOf(recommended(id,n));
+    // 人数によっては別のおすすめと同じ中身になるので、名前は「同じ中身の最初の一つ」と一致すればよい。
+    assert(found,'no title for '+id+' at '+n);
+    assert.deepEqual(recommended(found[0],n),recommended(id,n),name+' '+n);
+  }
+});
+
+test('募集する村では、定員より多い配役にできず、定員を配役の人数より少なくできない',()=>{
+  const room=newRoom('OPEN44',true,{capacity:6}), host=addPlayer(room,'村主');
+  const save=counts=>act(room,host,{type:'preset',preset:'custom',counts,turn:room.turn},0);
+  const recruit=open=>act(room,host,{type:'recruit',open,turn:room.turn},0);
+  save(recommended('standard',9));
+  assert.throws(()=>recruit(true),/定員（6人）より多い配役では募集できません/);
+  assert.equal(room.public,false);
+  save(recommended('standard',6));recruit(true);
+  assert.equal(seatLimit(room),6);
+  assert.throws(()=>save(recommended('standard',9)),/定員（6人）より多い配役にはできません/);
+  act(room,host,{type:'capacity',capacity:9,turn:room.turn},0);
+  save(recommended('standard',9));
+  assert.equal(seatLimit(room),9);
+  assert.throws(()=>act(room,host,{type:'capacity',capacity:8,turn:room.turn},0),/配役の人数（9人）より少なくできません/);
+  // 募集を止めれば、定員は今までどおり参加者の人数まで下げられる。
+  recruit(false);
+  act(room,host,{type:'capacity',capacity:3,turn:room.turn},0);
+  assert.equal(seatLimit(room),3);
+  assert.throws(()=>recruit(true),/定員（3人）より多い配役では募集できません/);
 });

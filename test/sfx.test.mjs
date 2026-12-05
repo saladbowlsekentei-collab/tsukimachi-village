@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import { Writable } from 'node:stream';
 import { act, addPlayer, advance, newRoom, view } from '../game.mjs';
 import { makeServer } from '../server.mjs';
-import { CUE_LIST, SoundEffects, sceneCue } from '../public/sfx.js';
+import { CUE_LIST, SAMPLE_FILES, SoundEffects, sceneCue } from '../public/sfx.js';
 import { sceneMood } from '../public/village.js';
 
 function createMockAudioContext(initialState = 'running') {
@@ -100,6 +100,9 @@ function createMockAudioContext(initialState = 'running') {
         n.stoppedAt = t;
       };
       return n;
+    }
+    decodeAudioData(bytes) {
+      return Promise.resolve({ decodedFrom: bytes.name, duration: 5.1 });
     }
     createConvolver() {
       const n = new MockNode('convolver');
@@ -198,39 +201,118 @@ test('a full game.mjs progression emits dawn, dusk, wolfHowl, dawn, ended, and l
   assert.deepEqual(cues, ['dawn', 'dusk', 'wolfHowl', 'dawn', 'dusk', 'ended', 'lobby']);
 });
 
-test('SoundEffects synthesizes all cues safely, uses formants for wolfHowl, and honors mute', async () => {
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('SoundEffects synthesizes the bells safely, plays the recorded wolf howl, and honors mute', async () => {
   const MockCtx = createMockAudioContext('running');
-  const sfx = new SoundEffects(MockCtx);
+  const asked = [];
+  const load = async name => { asked.push(name); return { name }; };
+  const sfx = new SoundEffects(MockCtx, { load });
   assert.equal(sfx.isEnabled(), true);
+
+  // 最初の操作で録音を先に取り寄せておく。
+  sfx.unlock();
+  await settle();
+  assert.deepEqual(asked, ['wolf-howl']);
 
   for (const [cue] of [...CUE_LIST, ['turn', ''], ['endedDraw', ''], ['lobby', '']]) {
     assert.equal(sfx.play(cue), true, `Expected cue ${cue} to play`);
   }
-  const oscillators = sfx.context._nodes.filter(n => n.kind === 'oscillator');
-  const filters = sfx.context._nodes.filter(n => n.kind === 'biquad');
-  const convolvers = sfx.context._nodes.filter(n => n.kind === 'convolver');
+  await settle();
+  const nodes = sfx.context._nodes;
+  const oscillators = nodes.filter(n => n.kind === 'oscillator');
+  const convolvers = nodes.filter(n => n.kind === 'convolver');
   assert(oscillators.length > 10, 'Expected synthesized oscillators');
-  assert(filters.some(f => f.type === 'bandpass'), 'Expected formant bandpass filters for wolf howl');
+  assert(oscillators.every(n => !n.wave), 'The howl is no longer synthesized');
   assert.equal(convolvers.length, 1, 'Expected one cached forest reverb convolver');
   // Verify impulse response contains finite bounded values
   const ir = convolvers[0].buffer.getChannelData(0);
   assert(ir.length > 1000 && ir.every(v => Number.isFinite(v) && Math.abs(v) <= 1));
 
+  // 遠吠えは録音をそのまま流す。同じ録音は取り直さない。
+  const howls = () => nodes.filter(n => n.kind === 'bufferSource' && n.buffer?.decodedFrom === 'wolf-howl');
+  assert.equal(howls().length, 1);
+  assert(Number.isFinite(howls()[0].startedAt));
+  assert.equal(asked.length, 1);
+  // 鳴っている途中で次の場面の音が来たら、遠吠えを絞って止める。
+  assert.equal(howls()[0].stoppedAt, undefined);
+  assert.equal(sfx.play('dawn'), true);
+  assert(howls()[0].stoppedAt > howls()[0].startedAt);
+
   // Mute suppresses normal playback but allows explicit force preview
   sfx.setEnabled(false);
   assert.equal(sfx.play('wolfHowl'), false);
   assert.equal(sfx.play('wolfHowl', { force: true }), true);
+  await settle();
+  assert.equal(howls().length, 2);
+  sfx.setEnabled(true);
 
   // Suspended AudioContext resumes cleanly
   const SuspendedCtx = createMockAudioContext('suspended');
-  const lazy = new SoundEffects(SuspendedCtx);
+  const lazy = new SoundEffects(SuspendedCtx, { load });
   assert.equal(lazy.play('wolfHowl'), true);
-  await Promise.resolve();
+  await settle();
   assert.equal(lazy.context.resumeCalls, 1);
+  assert.equal(lazy.context._nodes.filter(n => n.kind === 'bufferSource' && n.buffer?.decodedFrom === 'wolf-howl').length, 1);
+
+  // 録音が取れない時も進行を止めず、次の機会に取り直す。
+  let attempts = 0;
+  const flaky = new SoundEffects(createMockAudioContext('running'), { load: async name => { if (++attempts === 1) throw Error('offline'); return { name }; } });
+  assert.equal(flaky.play('wolfHowl'), true);
+  await settle();
+  assert.equal(flaky.context._nodes.filter(n => n.kind === 'bufferSource').length, 0);
+  assert.equal(flaky.play('wolfHowl'), true);
+  await settle();
+  assert.equal(attempts, 2);
+  assert.equal(flaky.context._nodes.filter(n => n.kind === 'bufferSource').length, 1);
+
+  // 読み込みが間に合わなかった録音は、後から鳴らさない（案内の声に重ねない）。
+  let release;
+  const slow = new SoundEffects(createMockAudioContext('running'), { load: name => new Promise(resolve => { release = () => resolve({ name }); }) });
+  const realNow = Date.now;
+  try {
+    assert.equal(slow.play('wolfHowl'), true);
+    await settle();
+    const started = realNow();
+    Date.now = () => started + 1600;
+    release();
+    await settle();
+    assert.equal(slow.context._nodes.filter(n => n.kind === 'bufferSource').length, 0);
+  } finally {
+    Date.now = realNow;
+  }
 
   // Missing AudioContext fails gracefully without throwing
   const silent = new SoundEffects(undefined);
   assert.equal(silent.play('wolfHowl'), false);
+  silent.unlock();
+});
+
+test('the server offers one recording per sampled cue and nothing else under /sfx/', async t => {
+  const server = makeServer('https://village.example.invalid');
+  t.after(() => server.close());
+  async function request(url) {
+    let status, headers;
+    const response = new Writable({ write(_chunk, _enc, done) { done(); } });
+    response.writeHead = (code, values) => { status = code; headers = values; return response; };
+    await server.listeners('request')[0]({ url, headers: { host: 'village.example.invalid' }, method: 'GET' }, response);
+    return { status, headers };
+  }
+  assert.deepEqual(Object.keys(SAMPLE_FILES), ['wolfHowl']);
+  const folder = new URL('../public/sfx/', import.meta.url);
+  assert.deepEqual(readdirSync(folder).sort(), Object.values(SAMPLE_FILES).map(name => name + '.mp3').sort());
+  for (const name of Object.values(SAMPLE_FILES)) {
+    const bytes = readFileSync(new URL(name + '.mp3', folder));
+    // 数秒の効果音なので 20KB〜200KB。先頭が MP3 の印（ID3 か同期ビット）で始まる。
+    assert(bytes.length > 20_000 && bytes.length < 200_000, name + ' ' + bytes.length);
+    assert(bytes.subarray(0, 3).toString('latin1') === 'ID3' || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0), name);
+    const served = await request('/sfx/' + name + '.mp3');
+    assert.equal(served.status, 200, name);
+    assert.equal(served.headers['Content-Type'], 'audio/mpeg');
+    assert.equal(served.headers['Content-Length'], bytes.length);
+  }
+  assert.equal((await request('/sfx/unknown.mp3')).status, 404);
+  assert.equal((await request('/sfx/../app.js')).status, 404);
 });
 
 test('sceneMood maps every phase to a valid hero scene palette', () => {

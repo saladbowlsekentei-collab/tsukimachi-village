@@ -266,6 +266,9 @@ export const roleGroups = {
 };
 export const presets = { standard: 'スタンダード', baker: 'パン屋の村', fox: '妖狐の村', custom: 'カスタム' };
 export const MAX_PLAYERS = 20;
+// 昼の60秒延長は、日数の区切りごとに村主が回数を決める。[司会設定の名前, 画面での呼び名]
+// 区切りは2日ずつで、最後の区切りは7日目から後すべて。
+export const extensionBands = [['extensions','1・2日目'],['extensions3','3・4日目'],['extensions5','5・6日目'],['extensions7','7日目以降']];
 export const baseRoles = ['citizen','wolf','seer','medium','guard','traitor','baker','fox'];
 export const wolfKinds = new Set(['wolf','饒舌な人狼','大狼','強欲な人狼','賢狼','蘇る人狼','能ある人狼','一途な人狼','一匹狼','呪狼','新種の人狼','心眼の人狼','ギャンブル狼','人狼王','窮地の人狼']);
 export const foxKinds = new Set(['fox','子狐','九尾の狐','饒舌な妖狐','変異狐']);
@@ -361,4 +364,49 @@ export function lineup(count, preset, counts) {
   if (preset === 'baker' || preset === 'fox') list.push(preset);
   while (list.length < count) list.push('citizen');
   return list;
+}
+
+// 人数別のおすすめ配役。[id, 村の名前, ひとこと, 遊べる最少人数, 基本の配役からの変更]
+// 基本の配役は lineup(人数, 'standard')（人狼は4人に1人、6人から狩人、7人から霊能者、9人から狂人）。
+// 変更は (人数表, 参加人数) を受け取って役職を足したり入れ替えたりする。残りの席は市民で埋まる。
+const swap = (c, from, to) => { if (c[from] > 0) { c[from]--; c[to] = (c[to] || 0) + 1; } };
+export const recommendations = [
+  ['standard', 'スタンダード', '基本の役職だけ。はじめての村に。', 5, () => {}],
+  ['traitor', '狂人の村', '人狼に味方する人間が手ごわい村。占い師の偽物が出やすくなります。', 5, (c, n) => { c.traitor = 1; if (n >= 11) c['狂信者'] = 1; else if (n >= 9) swap(c, 'traitor', '狂信者'); }],
+  ['baker', 'パン屋の村', '毎朝パンが届く、のんびりした村。', 5, c => { c.baker = 1; }],
+  ['teruteru', 'てるてる坊主の村', '処刑されたい人が一人。怪しい人を吊るのが怖くなります。', 5, c => { c['てるてる坊主'] = 1; }],
+  ['thief', '怪盗の村', '最初の夜に誰かの役職が盗まれます。自分の役職を信じきれない村。', 6, c => { c['怪盗'] = 1; }],
+  ['fox', '妖狐の村', '市民でも人狼でもない妖狐が、最後まで生き残りを狙います。', 7, (c, n) => { c.fox = 1; if (n >= 14) c['背徳者'] = 1; }],
+  ['lovers', '恋人の村', 'キューピットが二人を恋人にします。陣営をまたぐ恋が生まれるかも。', 7, c => { c['キューピット'] = 1; }],
+  ['twins', '双子の村', 'お互いを知っている双子がいます。信じられる人が最初から一組。', 8, c => { c['双子'] = 2; }],
+  ['cat', '猫又の村', '猫又を処刑しても襲っても、誰かが道連れになります。', 8, (c, n) => { c['猫又'] = 1; if (n >= 11) swap(c, 'traitor', '狂信者'); }],
+  ['queen', '女王の村', '女王が倒れると村が道連れに。全員で女王を守り抜きます。', 8, (c, n) => { c['女王'] = 1; if (n >= 11) c['プリンセス'] = 1; if (n >= 14) c['女王騙り'] = 1; }],
+  ['sage', '賢者と大狼の村', '役職まで見抜く賢者と、占いをすり抜ける大狼の読み合い。', 9, (c, n) => { swap(c, 'seer', '賢者'); swap(c, 'wolf', '大狼'); swap(c, 'traitor', '妖術師'); if (n >= 13) c['名探偵'] = 1; }],
+  ['dictator', '独裁者の村', '独裁者は一度だけ即処刑できます。ただし反逆の狂人がいると自分に返ります。', 9, c => { c['独裁者'] = 1; swap(c, 'traitor', '反逆の狂人'); }],
+  ['zombie', 'ゾンビの村', '夜ごとに感染が広がります。人狼探しと感染の両方に追われる村。', 9, (c, n) => { c['ゾンビ'] = 1; if (n >= 13) c['ゾンビマニア'] = 1; }],
+];
+// 人数表がおすすめ配役のどれかと同じなら、その [id, 村の名前] を返す。違えば null。
+export function recommendationOf(counts) {
+  const size = seatsIn(counts || {});
+  for (const [id, name] of recommendations) {
+    const plan = recommended(id, size);
+    if (plan && Object.keys(roles).every(role => (plan[role] || 0) === (counts[role] || 0))) return [id, name];
+  }
+  return null;
+}
+// 村の一覧や待合室に出す村の呼び名。5人のスタンダードは「はじめての5人村」。
+export function villageTitle(counts) {
+  const size = seatsIn(counts || {}), match = recommendationOf(counts || {});
+  if (match?.[0] === 'standard' && size === 5) return 'はじめての5人村';
+  return (match ? match[1] : 'カスタム配役') + ' ' + size + '人村';
+}
+// その人数で遊べるおすすめの人数表。遊べない人数や知らない id には null を返す。
+export function recommended(id, count) {
+  const entry = recommendations.find(([key]) => key === id);
+  if (!entry || !Number.isInteger(count) || count < entry[3] || count > MAX_PLAYERS) return null;
+  const counts = roleCounts(lineup(count, 'standard'));
+  counts.citizen = 0;
+  entry[4](counts, count);
+  counts.citizen = count - seatsIn(counts);
+  return counts.citizen >= 0 && !customProblem(counts, count) ? counts : null;
 }
