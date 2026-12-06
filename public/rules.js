@@ -1,7 +1,13 @@
+// 参加者の席（1〜20）とは別の、初夜の襲撃専用の相手。
+export const firstVictim = Object.freeze({id:0, name:'初日犠牲者（CPU）'});
+
+export const reportTitles = {seer:'占い結果', medium:'霊能結果'};
+export const scanName = role => role==='妖術師' ? '妖術' : role==='賢者' ? '役職占い' : '占い';
+
 export const roles = {
   citizen: ['市民', '話し合いと投票で人狼を探します。'],
   wolf: ['人狼', '仲間を知り、夜に相談して一人を襲撃します。人狼と人間が同数になれば勝利です。'],
-  seer: ['占い師', '初日は占いで白と出る相手が一人分かります。毎晩一人を占い、人狼かどうかを知ります。'],
+  seer: ['占い師', '夜に一人を占うと、その場で白黒が分かります。「初日白出し」の村では、初夜の相手は自動で決まります。'],
   medium: ['霊能者', '投票で処刑された人が人狼だったか分かります。'],
   guard: ['狩人', '毎晩、自分以外の一人を襲撃から守ります。同じ人を続けて守れます。'],
   traitor: ['狂人', '人狼陣営の人間です。誰が人狼かは分かりません。占いと霊能の判定は人間です。'],
@@ -9,7 +15,7 @@ export const roles = {
   fox: ['妖狐', '襲撃を受けても生き残り、占われると脱落します。他の陣営が勝利条件を満たした時、妖狐が一人でも生きていれば妖狐陣営の勝利です。'],
   '双子': ['双子', '対になる双子の名前を最初に知ります。'],
   '猫又': ['猫又', '処刑時は生存者を、狼の襲撃で倒れた時は人狼を一人巻き込みます。'],
-  '怪盗': ['怪盗', '最初の夜に相手から本役職を盗みます。'],
+  '怪盗': ['怪盗', '初夜に一人の本役職を盗みます。盗んだ役職の夜の能力は、次の日の夜から使えます。'],
   '市長': ['市長', '投票すると2票分として集計されます。'],
   '狼憑き': ['狼憑き', '市民側ですが、通常の占いでは人狼と判定されます。'],
   '罠師': ['罠師', '毎晩一人に罠を設置。襲撃者を倒せますが、同じ相手を守った狩人は罠にかかります。'],
@@ -35,7 +41,7 @@ export const roles = {
   '偽占い師': ['偽占い師', '本人には占い師と表示されます。占いは常に白で、呪殺も起きません。'],
   '病人': ['病人', '狼に襲撃されて死亡すると、翌晩の人狼の行動を妨げます。'],
   '饒舌な狩人': ['饒舌な狩人', '護衛に加え、日ごとのお題を議論中に発言する必要があります。'],
-  '名探偵': ['名探偵', '夜の犠牲者の役職が個人結果に届きます。'],
+  '名探偵': ['名探偵', '夜の犠牲者の役職が捜査結果に届きます。'],
   'プリンセス': ['プリンセス', '本人には市民と表示。女王の死後に即位し、後追いを防ぎます。'],
   '新聞配達': ['新聞配達', '生きて朝を迎えると、昨晩の犠牲者の死因を村に届けます。'],
   'ギャンブラー': ['ギャンブラー', '投票を見送って票を蓄積し、投票時にまとめて使えます。'],
@@ -272,6 +278,14 @@ export const extensionBands = [['extensions','1・2日目'],['extensions3','3・
 export const baseRoles = ['citizen','wolf','seer','medium','guard','traitor','baker','fox'];
 export const wolfKinds = new Set(['wolf','饒舌な人狼','大狼','強欲な人狼','賢狼','蘇る人狼','能ある人狼','一途な人狼','一匹狼','呪狼','新種の人狼','心眼の人狼','ギャンブル狼','人狼王','窮地の人狼']);
 export const foxKinds = new Set(['fox','子狐','九尾の狐','饒舌な妖狐','変異狐']);
+export const wolfLimit = n => n<=6?1:n<=11?2:n<=16?3:4;
+export const openingSeers = new Set(['seer','偽占い師','賢者','妖術師','子狐','黒い占い師']);
+export function reportKindsForClaim(role) {
+  if (openingSeers.has(role)) return ['seer'];
+  if (role === 'medium') return ['medium'];
+  if (role === '魔法少女') return ['seer', 'medium'];
+  return [];
+}
 export const overlays = new Set(['狐憑き','恋人','悪魔','酔っぱらい','疫病神']);
 export const dependencies = {
   '占い師の弟子':['seer'], 'プリンセス':['女王'],'偽女王':['女王'],'女王騙り':['女王'],
@@ -304,6 +318,20 @@ export function overlayEligible(id, sub) {
   return true;
 }
 export const seatsIn = counts => Object.entries(counts).reduce((n,[r,v])=>n+(overlays.has(r)?0:v),0);
+// 各席に付く開始時のサブ役職は一つ。先に置いた役も移し、抽選順による割り当て失敗を避ける。
+export function assignOverlays(deck,counts={}){
+  const assigned=Array(deck.length).fill(null);
+  function place(sub,visited){
+    for(let i=0;i<deck.length;i++){
+      if(visited.has(i)||!overlayEligible(deck[i],sub))continue;
+      visited.add(i);
+      if(!assigned[i]||place(assigned[i],visited)){assigned[i]=sub;return true;}
+    }
+    return false;
+  }
+  for(const sub of overlays)for(let n=0;n<(counts?.[sub]||0);n++)if(!place(sub,new Set()))return null;
+  return assigned;
+}
 const roleIds = Object.keys(roles);
 export function roleCounts(deck) {
   const counts = Object.fromEntries(roleIds.map(role => [role, 0]));
@@ -318,6 +346,71 @@ export function draftProblem(counts) {
   if (seatsIn(counts) > MAX_PLAYERS) return '本役職は合計20人まで選べます。';
   return '';
 }
+const transformGroups={'光の使徒':'市民陣営','闇の化身':'人狼陣営','銀色の影':'other'};
+const excludedChanges=new Set(['双子','ささやく双子','貴族','奴隷','呪われし者','プリンセス','偽占い師','偽女王']);
+const interacts=new Set([...Object.keys(conflicts),...Object.values(conflicts).flat(),...Object.values(dependencies).flat()]);
+// 抽選順で行き止まりになったら、前の変化先を選び直す。条件が同じ候補の並べ替えは一度だけ試す。
+export function transformedDeck(deck,counts,shuffle=xs=>xs){
+  const result=[...deck], selected=new Set(deck);
+  const subs=[...overlays].filter(sub=>counts?.[sub]>0);
+  for(const sub of subs)selected.add(sub);
+  const seats=id=>deck.flatMap((role,i)=>role===id?[i]:[]);
+  const dark=seats('闇の化身'), wolves=deck.filter(id=>wolfKinds.has(id)).length;
+  const required=Math.min(dark.length,wolfLimit(deck.length)-wolves);
+  const order=[...dark.slice(0,required),...seats('光の使徒'),...dark.slice(required),...seats('銀色の影')];
+  if(!order.length)return result;
+  const pool=shuffle(roleIds.filter(id=>!selected.has(id)&&!overlays.has(id)&&!excludedChanges.has(id)&&!Object.hasOwn(transformGroups,id)));
+  const totalWolves=wolves+required;
+  const failed=new Set();
+  function choose(step){
+    if(step===order.length)return true;
+    const key=step+':'+[...selected].sort().join(',');
+    if(failed.has(key))return false;
+    const seat=order[step], before=deck[seat], group=transformGroups[before];
+    let available=pool.filter(id=>{
+      if(selected.has(id)||conflictWith(id,selected))return false;
+      if(group==='other')return !['市民陣営','人狼陣営'].includes(faction(id));
+      return faction(id)===group && (before!=='闇の化身'||wolfKinds.has(id)===(step<required));
+    });
+    const fits=id=>{
+      result[seat]=id;
+      const ok=deck.length-result.filter(x=>foxKinds.has(x)).length>2*totalWolves && (!subs.length||!!assignOverlays(result,counts));
+      result[seat]=before;
+      return ok;
+    };
+    const allowed=id=>(id!=='人狼王'||totalWolves>1) && (!dependencies[id]||dependencies[id].some(dep=>selected.has(dep)));
+    const exhausted=before==='闇の化身' && step>=required && !available.some(allowed);
+    available=available.filter(fits);
+    if(group==='other'){
+      // 残りの影に必要な親役が候補にも無い場合、その従者には変化できない。
+      available=available.filter(id=>!dependencies[id]||dependencies[id].some(dep=>selected.has(dep)||available.includes(dep)));
+      const remaining=new Set(available);
+      let upper=available.length;
+      for(const id of available)if(remaining.delete(id)){
+        const other=conflictWith(id,remaining);
+        if(other){remaining.delete(other);upper--;}
+      }
+      if(upper<order.length-step)return false;
+    }
+    const tried=new Set();
+    const candidates=available.filter(allowed);
+    if(exhausted && fits('traitor'))candidates.push('traitor');
+    for(const id of candidates){
+      const signature=interacts.has(id)?id:[foxKinds.has(id),...subs.map(sub=>overlayEligible(id,sub))].join('/');
+      if(tried.has(signature))continue;
+      tried.add(signature);
+      result[seat]=id;
+      const wasSelected=selected.has(id);
+      selected.add(id);
+      if(choose(step+1))return true;
+      if(!wasSelected)selected.delete(id);
+      result[seat]=before;
+    }
+    failed.add(key);
+    return false;
+  }
+  return choose(0)?result:null;
+}
 export function customProblem(counts, players) {
   const issue = draftProblem(counts);
   if (issue) return issue;
@@ -327,7 +420,8 @@ export function customProblem(counts, players) {
   const wolves=sum(wolfKinds), foxes=sum(foxKinds);
   if (!wolves && !counts['闇の化身']) return '人狼として数える役職を1人以上入れてください。';
   if (!sum(roleGroups['市民陣営'])) return '市民陣営の役職を1人以上入れてください。';
-  const limit=total<=6?1:total<=11?2:total<=16?3:4;
+  const limit=wolfLimit(total);
+  if(wolves>limit)return total+'人の村で配役できる人狼は'+limit+'人までです。';
   const dealtWolves=wolves+Math.min(counts['闇の化身']||0,Math.max(0,limit-wolves));
   if (total-dealtWolves-foxes<=dealtWolves) return '開始時の人間は人狼より多くしてください。';
   const chosen=Object.keys(counts).filter(id=>counts[id]>0);
@@ -345,6 +439,15 @@ export function customProblem(counts, players) {
     const eligible=sum(roleIds.filter(r=>!overlays.has(r) && overlayEligible(r,sub)))-changingToWolf;
     if ((counts[sub]||0)>eligible) return sub+'を付けられる参加者が足りません。';
   }
+  if(chosen.some(id=>overlays.has(id))){
+    const deck=chosen.filter(id=>!overlays.has(id)).flatMap(id=>Array(counts[id]).fill(id));
+    for(let n=wolves;n<dealtWolves;n++)deck[deck.indexOf('闇の化身')]='wolf';
+    if(!assignOverlays(deck,counts))return 'サブ役職は開始時に一人一つです。対象になる参加者を増やしてください。';
+  }
+  if(chosen.some(id=>Object.hasOwn(transformGroups,id))){
+    const deck=chosen.filter(id=>!overlays.has(id)).flatMap(id=>Array(counts[id]).fill(id));
+    if(!transformedDeck(deck,counts))return 'この配役では、全員に条件を満たす変化先を割り当てられません。';
+  }
   if (players === undefined) return '';
   if (players < total) return 'この配役で始めるには、あと'+(total-players)+'人の参加が必要です。';
   if (players > total) return '参加者に合わせて、配役をあと'+(players-total)+'人分追加してください。';
@@ -356,7 +459,7 @@ export function lineup(count, preset, counts) {
     if (issue) throw Error(issue);
     return roleIds.filter(role=>!overlays.has(role)).flatMap(role => Array(counts[role]||0).fill(role));
   }
-  const wolves = Math.max(1, Math.floor(count / 4));
+  const wolves = Math.min(wolfLimit(count),Math.max(1, Math.floor(count / 4)));
   const list = [...Array(wolves).fill('wolf'), 'seer'];
   if (count >= 6) list.push('guard');
   if (count >= 7) list.push('medium');

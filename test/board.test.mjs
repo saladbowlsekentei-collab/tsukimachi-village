@@ -43,12 +43,14 @@ test('all seats project the same board, including public CO and only resolved vo
     player.peer = {identity:'端末の秘密'};
     const state = view(room, player);
     state.joinRequests = [{number:'確認番号'}];
-    state.choice = 3; state.chat = [{text:'秘密の会話'}];
+    state.chat = [{text:'秘密の会話'}];
+    state.choice = 3; state.factionChats = [{messages:[{from:1, text:'仲間の会話'}]}];
+    state.localChat = [{from:1, text:'夜の会話'}];
     assert.deepEqual(publicBoard(state), first);
   }
   assert.deepEqual(Object.keys(first).sort(),
-    ['phase','title','day','deadline','speaker','nextSpeaker','capacity','result','news','lastVote','ballots','players','claims','reports','lineup'].sort());
-  assert.deepEqual(first.players[0], {id:1,name:'席0',alive:true,claim:'占い師'});
+    ['phase','title','day','deadline','speaker','nextSpeaker','capacity','result','news','chat','lastVote','ballots','players','claims','reports','lineup'].sort());
+  assert.deepEqual(first.players[0], {id:1,name:'席0',alive:true,connected:true,claim:'占い師'});
   assert.equal(first.players[1].alive, false);
   assert.match(first.lastVote, /処刑を見送り/);
   assert.deepEqual(first.ballots, [{voter:'席0',target:'席1',voided:false}]);
@@ -69,10 +71,13 @@ test('a mid-game capture gets declarations, withdrawals and self-reports from be
   const go = (player, type, fields, time) => act(room, player, {type, turn:room.turn, ...fields}, time);
   go(ao, 'preset', {preset:'custom', counts:{wolf:1,citizen:1,seer:1,medium:1,guard:1}}, 10);
   go(ao, 'start', {}, 20);
+  go(ao, 'cut', {}, 25);
   go(ao, 'claim', {role:'seer'}, 30);
+  for (let i = 1; i <= 5; i++) go(ao, 'say', {text:'発言' + i}, 30 + i);
   go(umi, 'claim', {role:'seer'}, 40);
   go(umi, 'report', {kind:'seer',target:ao.id,result:'white'}, 50);
   room.day = 2;
+  go(umi, 'say', {text:'昨日の続きです'}, 59);
   go(ao, 'claim', {role:'medium'}, 60);
   go(umi, 'claim', {role:null}, 70);
   go(umi, 'claim', {role:'guard'}, 70);
@@ -80,6 +85,10 @@ test('a mid-game capture gets declarations, withdrawals and self-reports from be
   go(ao, 'report', {kind:'medium',target:umi.id,result:'white'}, 90);
   ao.alive = false;
   const snapshot = publicBoard(view(room, umi));
+  assert.deepEqual(snapshot.chat, [
+    {day:2, name:'ウミ', text:'昨日の続きです'},
+    ...[5,4,3,2].map(i => ({day:1, name:'アオ', text:'発言' + i})),
+  ]);
   assert.deepEqual(snapshot.claims, [
     {day:2, name:'ウミ', previous:'占い師', claim:'狩人'},
     {day:2, name:'アオ', previous:'占い師', claim:'霊能者'},
@@ -95,11 +104,13 @@ test('a mid-game capture gets declarations, withdrawals and self-reports from be
   privateView.players[0].claims[0].privateNote = '非公開';
   privateView.reports[0].privateResult = '非公開';
   privateView.notes = ['非公開'];
+  privateView.chat.at(-1).privateNote = '非公開';
   privateView.recap = [{text:'非公開'}];
   assert.deepEqual(publicBoard(privateView), snapshot);
   room.phase = 'ended';
   go(ao, 'again', {}, 100);
   const next = publicBoard(view(room, ao));
   assert.deepEqual(next.claims, []);
+  assert.deepEqual(next.chat, []);
   assert.deepEqual(next.reports, []);
 });

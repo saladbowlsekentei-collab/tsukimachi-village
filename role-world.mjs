@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto';
-import {roles, conflictWith, faction, wolfKinds, foxKinds, overlays, overlayEligible, dependencies} from './public/rules.js';
+import {roles, scanName, faction, wolfKinds, foxKinds, assignOverlays, transformedDeck, openingSeers} from './public/rules.js';
 
 export const pick = xs => xs.length ? xs[randomInt(xs.length)] : null;
 export function shuffled(xs) {
@@ -21,14 +21,20 @@ export const zombie = p => ['ゾンビ','襲撃のゾンビ'].includes(p.role);
 export const has = (p,sub) => p.fx.subs.includes(sub);
 export const nameOf = role => roles[role]?.[0] || role;
 export function note(r,line){r.log.push(line);if(r.log.length>80) r.log.shift();}
-export function announce(r,text,day=r.day,claimant=null,kind=null) {
-  if(claimant!==null)r.news=r.news.filter(e=>e.day!==day || e.claimant!==claimant);
-  r.news.push({day,text,claimant,...(kind && {kind})});
-  if(r.news.length>200)r.news.shift();
+function journalPhase(r) {
+  return r.phase==='vote' && r.runoff.length ? 'runoff' : r.phase;
 }
-export function giveReading(p,text) {
-  tell(p,text);
-  p.readings.push(text);
+export function announce(r,text,day=r.day,claimant=null,kind=null) {
+  const seq=(r.news.at(-1)?.seq ?? r.news.length)+1;
+  const phase=day>r.day && r.phase!=='ended'?'dawn':journalPhase(r);
+  r.news.push({seq,day,phase,text,claimant,...(kind && {kind})});
+  if(r.news.length>1500)r.news.shift();
+}
+export function giveReading(r,p,title,text,day=r.day) {
+  tell(p,title+'　'+text);
+  const phase=day>r.day?'dawn':journalPhase(r);
+  // Position within the public events. Other seats never receive a counter of private actions.
+  p.readings.push({title,text,day,phase,after:r.news.at(-1)?.seq ?? r.news.length});
   if(p.readings.length>200)p.readings.shift();
 }
 export function remember(r,text,claimant=null) {
@@ -39,7 +45,7 @@ export function remember(r,text,claimant=null) {
 export function tell(p,line){p.notes.push(line);if(p.notes.length>100)p.notes.shift();}
 export const fresh = () => ({subs:[],partners:[],used:{},stock:0,blessed:[],gifts:[],matches:3});
 export function team(p) {
-  if (p.fx.minion) return '悪魔陣営';
+  if (p.fx.minion || p.fx.awake) return '悪魔陣営';
   if (p.fx.partners.length) return '恋人陣営';
   if (has(p,'狐憑き')) return '妖狐陣営';
   if (p.role==='ジキルとハイド') return p.fx.hyde?'人狼陣営':'市民陣営';
@@ -66,6 +72,7 @@ export function knownSubRoles(p) {
 }
 export function change(p,role){
   p.role=role;
+  delete p.fx.defaultSettings;
   delete p.fx.stolenMask;
   delete p.fx.awaitingPartner;
   delete p.fx.word;
@@ -75,7 +82,7 @@ export function inheritRole(r,receiver,source,steal=false){
   const role=source.role;
   change(receiver,role);
   const defaults=fresh();
-  for(const key of ['used','twin','noble','owner','spirit','love','telepathy','cupid','hyde','matches','blessed','gifts','stock','enemy']){
+  for(const key of ['used','defaultSettings','sealedTargets','twin','noble','owner','spirit','love','telepathy','cupid','hyde','matches','blessed','gifts','stock','enemy']){
     const value=source.fx[key];
     if(value===undefined)delete receiver.fx[key];
     else receiver.fx[key]=structuredClone(value);
@@ -91,46 +98,25 @@ export function pair(a,b){
   if (!a || !b || a===b || a.fx.partners.includes(b.id)) return;
   a.fx.partners.push(b.id);b.fx.partners.push(a.id);
 }
-const transformations={'光の使徒':'市民陣営','闇の化身':'人狼陣営','銀色の影':'other'};
-function transform(r,deck,counts) {
-  const configured=new Set([...deck,...Object.keys(counts||{}).filter(id=>counts[id]>0)]);
-  const reserved=new Set(configured);
-  const changing=r.players.filter(p=>Object.hasOwn(transformations,p.role));
-  // Fill the required wolf seats before a transformation can add another fox.
-  for(const p of changing.filter(p=>p.role==='闇の化身').concat(changing.filter(p=>p.role!=='闇の化身'))) {
-    const group=transformations[p.role];
-    const bound=r.players.length<=6?1:r.players.length<=11?2:r.players.length<=16?3:4;
-    const needWolf=group==='人狼陣営' && r.players.filter(wolf).length<bound;
-    const candidates=Object.keys(roles).filter(id=>{
-      if([...overlays].some(sub=>(counts?.[sub]||0)>r.players.filter(o=>overlayEligible(o===p?id:o.role,sub)).length))return false;
-      const wolvesAfter=r.players.filter(o=>wolfKinds.has(o===p?id:o.role)).length;
-      const foxesAfter=r.players.filter(o=>foxKinds.has(o===p?id:o.role)).length;
-      if(r.players.length-foxesAfter<=2*wolvesAfter)return false;
-      if(conflictWith(id,reserved))return false;
-      if(id==='人狼王' && Math.min(bound,r.players.filter(o=>wolf(o)||o.role==='闇の化身').length)<2)return false;
-      if(configured.has(id)||overlays.has(id)||Object.hasOwn(transformations,id)||['双子','ささやく双子','貴族','奴隷','呪われし者','プリンセス','偽占い師','偽女王'].includes(id))return false;
-      if(dependencies[id] && !dependencies[id].some(k=>reserved.has(k)))return false;
-      if(group==='other') return !['市民陣営','人狼陣営'].includes(faction(id));
-      return faction(id)===group && (group!=='人狼陣営'||wolfKinds.has(id)===needWolf);
-    });
-    const before=p.role;
-    if(!candidates.length)throw Error(before+'の変化先を割り当てられません。村の配役を確認してください。');
-    const unused=candidates.filter(id=>!reserved.has(id));
-    p.role=pick(unused.length?unused:candidates);
-    reserved.add(p.role);p.fx.origin=before;
-  }
-}
 export function initialize(r,deck,counts) {
-  const dealt=shuffled(deck);
-  r.players.forEach((p,i)=>{p.role=dealt[i];p.fx=fresh();p.notes=[];p.readings=[];});
-  transform(r,deck,counts);
-  for(const sub of overlays) {
-    const pool=shuffled(r.players.filter(p=>overlayEligible(p.role,sub)));
-    if(pool.length<(counts?.[sub]||0))throw Error('変化後の配役にサブ役職を割り当てられません。');
-    const chosen=pool.slice(0,counts?.[sub]||0);
-    for(const p of chosen)p.fx.subs.push(sub);
-    if(sub==='恋人') for(let i=0;i<chosen.length;i+=2)pair(chosen[i],chosen[i+1]);
-  }
+  const dealt=shuffled(deck), resolved=transformedDeck(dealt,counts,shuffled);
+  if(!resolved)throw Error('変化先を割り当てられません。村の配役を確認してください。');
+  r.players.forEach((p,i)=>{
+    p.role=resolved[i];p.fx=fresh();p.notes=[];p.readings=[];
+    if(dealt[i]!==p.role){
+      p.fx.origin=dealt[i];p.fx.defaultSettings=true;
+      if(p.role==='マッチ売り')p.fx.matches=2;
+    }
+  });
+  const seats=shuffled(r.players);
+  const assigned=assignOverlays(seats.map(p=>p.role),counts);
+  if(!assigned)throw Error('変化後の配役にサブ役職を割り当てられません。');
+  const lovers=[];
+  seats.forEach((p,i)=>{
+    if(assigned[i])p.fx.subs.push(assigned[i]);
+    if(assigned[i]==='恋人')lovers.push(p);
+  });
+  for(let i=0;i<lovers.length;i+=2)pair(lovers[i],lovers[i+1]);
   for(const p of r.players)if(p.fx.origin && !drunk(p))tell(p,nameOf(p.fx.origin)+'から'+nameOf(p.role)+'に変化しました。');
   for(const role of ['双子','ささやく双子']){
     const twins=shuffled(r.players.filter(p=>p.role===role));
@@ -143,6 +129,7 @@ export function initialize(r,deck,counts) {
 export function known(r,p,o) {
   if(r.phase==='ended')return o.role;
   if(!p.role || drunk(p))return null;
+  if(p.fx.minion===o.id)return '悪魔';
   if(['双子','ささやく双子'].includes(p.role)&&o.id===p.fx.twin)return p.role;
   if(p.role==='奴隷' && o.id===p.fx.noble)return '貴族';
   if(p.role==='テレパシスト' && o.id===p.fx.telepathy)return o.role;
@@ -168,7 +155,7 @@ export function companions(r,p) {
   if(drunk(p))return [];
   const lines=[];
   for(const id of [...p.fx.partners,...(p.fx.fakeLover?[p.fx.fakeLover]:[])])lines.push('恋人：'+byId(r,id).name);
-  if(p.fx.minion)lines.push('あなたは悪魔の眷属です。決着まで生き残り、悪魔陣営の勝利を目指してください。');
+  if(p.fx.minion)lines.push('あなたは'+byId(r,p.fx.minion).name+'の眷属です。決着まで生き残り、悪魔陣営の勝利を目指してください。');
   if(has(p,'狐憑き'))lines.push('サブ役職：狐憑き');
   if(fox(p))for(const o of r.players.filter(o=>has(o,'狐憑き')))lines.push('狐憑き：'+o.name);
   if(p.role==='ジキルとハイド')lines.push('今の人格：'+(p.fx.hyde?'ハイド（人狼側）':'ジキル（市民側）'));
@@ -198,21 +185,23 @@ export function packMember(r,p) {
 function loverPair(a,b) {
   return a.fx.partners.includes(b.id) || a.fx.fakeLover===b.id || b.fx.fakeLover===a.id;
 }
-export function factionChats(r,p) {
-  if(!privateChatEligible(r,p))return [];
-  const rooms=[], eligible=r.players.filter(o=>privateChatEligible(r,o));
-  const id=whisperFaction(p);
-  if(id)rooms.push({id,members:eligible.filter(o=>whisperFaction(o)===id).map(o=>o.id)});
-  for(const o of eligible){
-    if(o!==p && loverPair(p,o)){
-      const members=[p.id,o.id].sort((a,b)=>a-b);
-      rooms.push({id:'lovers-'+members.join('-'),members});
-    }
-  }
-  return rooms;
+const sleepingWolf=p=>p.role==='蘇る人狼' && !p.alive && p.fx.cause==='仮死';
+export function chatIds(r,p){
+  if(!p.role || p.left || drunk(p) || ['lobby','ended'].includes(r.phase))return [];
+  if(!p.alive)return sleepingWolf(p)?['pack']:[];
+  const ids=new Set(groups(r,p).map(id=>id==='wolves'?'pack':id));
+  for(const o of live(r))if(o!==p && loverPair(p,o))ids.add('lovers-'+[p.id,o.id].sort((a,b)=>a-b).join('-'));
+  return [...ids];
+}
+export function chatMembers(r,p){
+  const ids=chatIds(r,p);
+  if(!ids.length)return [];
+  const members=r.players.map(o=>[o.id,chatIds(r,o)]);
+  return ids.map(id=>({id,members:members.filter(([,rooms])=>rooms.includes(id)).map(([seat])=>seat)}));
 }
 export function groups(r,p) {
-  if(p.left||drunk(p)||!p.alive)return [];
+  if(p.left||drunk(p))return [];
+  if(!p.alive)return sleepingWolf(p)?['wolves']:[];
   const g=baseGroups(r,p);
   if(p.fx.telepathy){const o=byId(r,p.fx.telepathy);if(o?.alive)g.push('tele-'+p.id,...baseGroups(r,o));}
   for(const o of live(r))if(o.fx.telepathy===p.id)g.push('tele-'+o.id);
@@ -225,6 +214,7 @@ export function channel(r,p,medium='voice') {
   if(r.phase==='day')return p.alive?'village':null;
   if(!['night','opening'].includes(r.phase))return null;
   if(!p.alive){
+    if(p.fx.cause==='仮死')return sleepingWolf(p)?'wolves':null;
     const allowed=medium==='text'?r.moderation.afterlifeChat:r.moderation.afterlifeVoice;
     return r.phase==='night' && allowed?'afterlife':null;
   }
@@ -232,32 +222,47 @@ export function channel(r,p,medium='voice') {
 }
 export function canHear(r,a,b,medium='voice'){
   if(a===b||b.left||!a.connected||!b.connected)return false;
-  if(medium==='pack')return packMember(r,a) && packMember(r,b);
-  if(['foxes','zombies','lovers'].includes(medium)){
-    if(!privateChatEligible(r,a)||!privateChatEligible(r,b))return false;
-    return medium==='lovers'?loverPair(a,b):whisperFaction(a)===medium && whisperFaction(b)===medium;
+  if(['pack','foxes','zombies','lovers','twins','tele'].includes(medium)){
+    const rooms=chatIds(r,b);
+    return rooms.length>0 && chatIds(r,a).some(id=>id.split('-')[0]===medium && rooms.includes(id));
   }
   if(medium!=='voice' && medium!=='text')return false;
   const c=channel(r,a,medium);return !!c && (c==='village'||channel(r,b,medium)===c);
 }
 export const readRole = p=>['大狼','新種の人狼'].includes(p.role)?'citizen':p.role;
-export function reading(p,exact,day){
-  if(p.fx.disguiseDay===day)return p.fx.disguise==='wolf'?(exact?'人狼':'人狼です'):(exact?'市民':'人狼ではありません');
+export function reading(p,exact,day,canBeMisled=true){
+  if(canBeMisled && p.fx.disguiseDay===day)return p.fx.disguise==='wolf'?(exact?'人狼':'人狼です'):(exact?'市民':'人狼ではありません');
   if(exact)return nameOf(readRole(p));
   return ((wolf(p)&&!['大狼','新種の人狼'].includes(p.role))||['狼憑き','狼憑きの狩人','番犬'].includes(p.role))?'人狼です':'人狼ではありません';
 }
+export const firstWhiteApplies = (r,p) => r.day===0 && openingSeers.has(p.role) && (r.moderation.firstWhite || p.fx.defaultSettings && !r.players.some(o=>openingSeers.has(o.fx.origin||o.role)));
+
+export function reportScan(r,p,text,{record=true}={}) {
+  const ability=scanName(p.role);
+  const when=r.day ? r.day+'日目の' : (ability==='占い'?'初日':'初夜の');
+  const result=when+ability+'：'+text;
+  giveReading(r,p,nameOf(selfRole(p))+'の'+ability+'結果',result);
+  if(record)remember(r,p.name+'（'+nameOf(p.role)+'）の'+ability+'結果　'+result);
+}
+export function revealScan(r,p,o) {
+  if(p.role==='子狐' && !pick([false,true]))return reportScan(r,p,o.name+' の占いは失敗しました。');
+  const exact=['賢者','妖術師'].includes(p.role);
+  const answer=p.role==='偽占い師'?'人狼ではありません':reading(o,exact,r.day,p.role!=='魔法少女');
+  const verdict=exact?answer+'です':answer+(answer==='人狼です'?'（黒）':'（白）');
+  reportScan(r,p,o.name+' は'+verdict+'。');
+}
 export function mediumLine(p){
-  const result=p.role==='大狼'?'大狼でした':p.role==='子狐'?'子狐でした':((wolf(p)&&p.role!=='新種の人狼')||p.role==='番犬')?'人狼でした':'人狼ではありませんでした';
+  const result=p.role==='大狼'?'大狼でした（黒）':p.role==='子狐'?'子狐でした':((wolf(p)&&p.role!=='新種の人狼')||p.role==='番犬')?'人狼でした（黒）':'人狼ではありませんでした（白）';
   return p.name+' は'+result+'。'+(p.fx.minion?'悪魔の眷属でした。':'');
 }
 export function firstReadings(r) {
-  for(const p of live(r).filter(p=>['seer','偽占い師','賢者','黒い占い師','妖術師','子狐'].includes(p.role) && enabled(r,p))){
-    const exact=['賢者','妖術師'].includes(p.role);
-    const eligible=live(r).filter(o=>o!==p && o.role!=='サイコ' && !parentFox(o) && !has(o,'狐憑き'));
-    const o=pick(eligible.filter(o=>p.role==='妖術師' || reading(o,false,-1)==='人狼ではありません' && (!exact||!wolf(o))));
-    let result='初日占い：対象となる人がいませんでした。';
-    if(o)result=p.role==='子狐' && !pick([false,true])?'初日占い：占いは失敗しました。':
-      '初日占い：'+o.name+' は'+(exact?nameOf(readRole(o))+'です':'人狼ではありません')+'。';
-    giveReading(p,result);remember(r,p.name+'の'+result);
+  for(const p of live(r).filter(p=>firstWhiteApplies(r,p) && enabled(r,p) && !p.fx.firstWhiteReceived)){
+    p.fx.firstWhiteReceived=true;
+    const others=live(r).filter(o=>o!==p);
+    const safe=others.filter(o=>o.role!=='サイコ' && !parentFox(o) && !has(o,'狐憑き') &&
+      (p.role==='妖術師' || reading(o,false,r.day)==='人狼ではありません' && (p.role!=='賢者'||!wolf(o))));
+    const o=pick(safe.length?safe:others);
+    if(o){p.fx.firstScan=o.id;revealScan(r,p,o);}
+    else reportScan(r,p,'対象となる人がいませんでした。');
   }
 }

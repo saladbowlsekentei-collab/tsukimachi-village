@@ -37,6 +37,7 @@ export function sceneCue(previous, next) {
   }
   switch (next.phase) {
     case 'night':
+      return previous.phase === 'opening' && next.day === 0 ? null : 'wolfHowl';
     case 'opening':
       return 'wolfHowl';
     case 'vote':

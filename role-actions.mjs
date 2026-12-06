@@ -1,4 +1,5 @@
-import {byId, drunk, enabled, known, live, livingOwner, packMember, suppressed, wolf} from './role-world.mjs';
+import {firstVictim} from './public/rules.js';
+import {byId, drunk, enabled, firstWhiteApplies, known, live, livingOwner, packMember, revealScan, suppressed, wolf} from './role-world.mjs';
 
 export const openingActions={
   '怪盗':['steal','盗む'], '番犬':['owner','飼い主にする'], '生霊':['spirit','取り憑く'],
@@ -26,20 +27,24 @@ export function actions(r,p){
   function add(id,label,pool=others,max=1,slot='main',min=max) {
     if(pool.length<min)return;
     // 魔法少女の占い・護衛・霊能は各一度きりなので、同じ名前の毎晩の能力と分ける。
-    const optional=optionalPowers.has(id)||p.role==='魔法少女';
+    const optional=optionalPowers.has(id)||id==='publish'||(id==='bless' && p.fx.defaultSettings)||p.role==='魔法少女'||(id==='attack' && r.day===0);
     result.push({id,label,targets:pool.map(o=>o.id),min,max:Math.min(max,pool.length),slot,...(optional?{optional}:{})});
   }
   if(p.left)return result;
   if(r.phase==='judgment'){
     const item=r.pending.find(q=>q.actor===p.id);
-    if(item)add(item.type,item.type==='minion'?'眷属を選ぶ':'道連れを選ぶ',alive.filter(o=>item.type!=='minion'||!['medium','人狼王','女王'].includes(o.role)));
+    if(item){
+      const labels={minion:'眷属を選ぶ',revenge:'道連れを選ぶ',proxy:'代わりに処刑する人を選ぶ'};
+      const pool=item.type==='proxy'?others:item.type==='minion'?alive.filter(o=>!['medium','人狼王','女王'].includes(o.role)):alive;
+      add(item.type,labels[item.type],pool);
+    }
     return result;
   }
   if(!p.alive || !enabled(r,p))return result;
   const f=p.fx;
-  if(r.phase==='opening' || (r.phase==='day' && f.awaitingPartner)){
+  if(r.phase==='night' && (r.day===0 || f.awaitingPartner) && openingActions[p.role]){
     const def=openingActions[p.role];
-    if(def)add(def[0],def[1],p.role==='キューピット'?alive:others,def[2]||1);
+    add(def[0],def[1],p.role==='キューピット'?alive:others,def[2]||1);
     return result;
   }
   if(r.phase==='day'){
@@ -49,25 +54,32 @@ export function actions(r,p){
   if(r.phase==='vote'){
     if(r.runoff.length)return result;
     if(['ギャンブラー','ギャンブル狂'].includes(p.role))add('bankVote','票を貯める',[],0);
-    if(['狼少年','狼少女'].includes(p.role))add('disguise','占い結果を変える',alive,1,'extra');
+    if(p.role==='狼少年')add('disguise','占い結果を人狼に変える',alive,1,'extra');
+    if(p.role==='狼少女')add('disguise','占い結果を市民に変える',alive,1,'extra');
     if(p.role==='悪徳政治家' && !f.used.swap)add('swap','二人の得票を入れ替える',others,2);
     if(p.role==='誘惑の狼信者' && !f.used.convert)add('convert','狂人に誘う');
-    if(p.role==='封魔の狼信者')add('seal','今夜の能力を封じる');
+    if(p.role==='封魔の狼信者')add('seal','今夜の能力を封じる',others.filter(o=>!f.defaultSettings||!f.sealedTargets?.includes(o.id)));
     return result;
   }
   if(r.phase!=='night' || (f.sealed===r.day && !wolf(p)))return result;
+  if(r.day===0 && ['逃亡者','暗殺者','聖騎士','魔女','魔法少女'].includes(p.role))return result;
   if(wolf(p)){
-    if(r.sickNight===r.day)return result;
-    const prey=others.filter(o=>!wolf(o)||o.role==='一匹狼' && p.role!=='一匹狼');
-    add('attack','襲撃する',prey,1+(r.banked||0),'main',1);
-    if(alive.some(o=>o.role==='能ある人狼' && !drunk(o)))add('spare','襲撃を見送る',[],0);
-    if(alive.some(o=>o.role==='ギャンブル狼'))add('stockAttack','襲撃を貯める',[],0);
-    if(p.role==='強欲な人狼'&&!f.used.greedy)add('greedy','もう一人襲撃する',prey,1,'extra');
-    if(p.role==='一途な人狼'&&!f.used.pierce)add('pierce','命がけで襲撃する',prey);
+    if(r.day===0){
+      add('attack','初日犠牲者を襲撃する',[firstVictim]);
+    }else{
+      if(r.sickNight===r.day)return result;
+      const prey=others.filter(o=>!wolf(o)||o.role==='一匹狼' && p.role!=='一匹狼');
+      add('attack','襲撃する',prey,1+(r.banked||0),'main',1);
+      if(alive.some(o=>o.role==='能ある人狼' && !drunk(o)))add('spare','襲撃を見送る',[],0);
+      if(alive.some(o=>o.role==='ギャンブル狼'))add('stockAttack','襲撃を貯める',[],0);
+      if(p.role==='強欲な人狼'&&!f.used.greedy)add('greedy','もう一人襲撃する',prey,1,'extra');
+      if(p.role==='一途な人狼'&&!f.used.pierce)add('pierce','命がけで襲撃する',prey);
+    }
     if(p.role==='蘇る人狼'&&!f.used.sleep)add('sleep','仮死になる',[],0,'extra');
   }
+  if(p.role==='新聞配達' && f.defaultSettings && !f.used.publish)add('publish','朝に新聞を配る',[],0);
   const def=nightActions[p.role];
-  if(def && (!def[2] || !f.used[def[0]])){
+  if(def && !(p.role==='幸福の梟' && f.defaultSettings && f.blessed.length) && !firstWhiteApplies(r,p) && (!def[2] || !f.used[def[0]])){
     const [id,label]=def;
     const pool=id==='shrine'||id==='mutate'?[]:id==='deadRead'?dead:id==='kill'?others.filter(o=>known(r,p,o)!=='女王'):
       ['inject','bomb'].includes(id)?alive:id==='bless'?others.filter(o=>!f.blessed.includes(o.id)):
@@ -80,7 +92,7 @@ export function actions(r,p){
     if(o&&!o.alive&&!o.left&&!f.used.revive)add('revive','処刑された人を蘇生する',[o]);
   }
   if(p.role==='魔法少女'){
-    if(!f.used.scan)add('scan','占いを使う');
+    if(!f.used.scan || r.moves.get(p.id)?.main?.id==='scan')add('scan','占いを使う');
     if(!f.used.guard)add('guard','護衛を使う');
     if(!f.used.medium && r.executed)add('medium','霊能を使う',[],0);
   }
@@ -93,12 +105,20 @@ export function actions(r,p){
   if(p.role==='襲撃のゾンビ' && !f.used.zAttack)add('zAttack','追加で襲撃する',others,1,'extra');
   return result;
 }
+export function selectableActions(r,p) {
+  const options=actions(r,p);
+  return r.phase==='night' && r.moves.get(p.id)?.main?.id==='scan' ? options.filter(a=>a.slot!=='main') : options;
+}
 export function setMove(r,p,id,ids) {
-  const option=actions(r,p).find(o=>o.id===id);
+  const option=selectableActions(r,p).find(o=>o.id===id);
   if(!option||!Array.isArray(ids)||ids.length<option.min||ids.length>option.max||new Set(ids).size!==ids.length||ids.some(n=>!option.targets.includes(n)))throw Error('この役職・進行ではその行動を選べません。');
   const slots=r.moves.get(p.id)||{};
   slots[option.slot]={actor:p.id,id,ids:[...ids]};
   r.moves.set(p.id,slots);
+  if(id==='scan'){
+    revealScan(r,p,byId(r,ids[0]));
+    if(p.role==='魔法少女')p.fx.used.scan=true;
+  }
   return slots[option.slot];
 }
 export function owesPower(r,p,options) {

@@ -102,6 +102,7 @@ test('a village with appeal time is announced in order for the first speaker and
   };
   const tick = () => { now = room.deadline; advance(room, now); track(); };
   act(room, host, { type: 'start', turn: room.turn }, now); track();
+  tick();                                    // 初夜から初日の朝へ
   act(room, host, { type: 'nextSpeaker', turn: room.turn }, now); track();
   for (let i = 0; i < 3; i++) tick();        // 残りの発言者（3番・4番・5番）へ
   tick();                                    // 自由討論へ
@@ -117,11 +118,11 @@ test('a village with appeal time is announced in order for the first speaker and
   assert(room.phase === 'vote' && room.runoff.length);
   tick();                                    // 決選に票がなく、抽選で処刑して夜か決着へ
   const [first, listener] = seats.map(seat => seat.said);
-  assert.deepEqual(first.slice(0, 6), ['start+dawnAppeal+yourTurn', 'nextSpeaker', 'nextSpeaker', 'nextSpeaker', 'nextSpeaker', 'discussion']);
-  assert.deepEqual(listener.slice(0, 6), ['start+dawnAppeal', 'yourTurn', 'nextSpeaker', 'nextSpeaker', 'nextSpeaker', 'discussion']);
+  assert.deepEqual(first.slice(0, 7), ['openingNight', 'dawnAppeal+yourTurn', 'nextSpeaker', 'nextSpeaker', 'nextSpeaker', 'nextSpeaker', 'discussion']);
+  assert.deepEqual(listener.slice(0, 7), ['openingNight', 'dawnAppeal', 'yourTurn', 'nextSpeaker', 'nextSpeaker', 'nextSpeaker', 'discussion']);
   for (const said of [first, listener]) {
-    assert.equal(said[6], 'vote');
-    assert.match(said[7], /^tie/);
+    assert.equal(said[7], 'vote');
+    assert.match(said[8], /^tie/);
     assert.equal(said.at(-2), 'runoff');
     assert.match(said.at(-1), /^(night|ended)$/);
   }

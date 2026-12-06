@@ -9,7 +9,7 @@ const keySize = {name:'AES-GCM', length:256};
 export const HEADER = 9, PCM_BYTES = 1280, SEALED = PCM_BYTES + 16, PART = 1 + SEALED, VERSION = 0xa1;
 export const CHAT_VERSION = 0xa2;
 export const PACK_CHAT_VERSION = 0xa3;
-export const privateChatVersions = Object.freeze({pack:PACK_CHAT_VERSION,foxes:0xa4,zombies:0xa5,lovers:0xa6});
+export const privateChatVersions = Object.freeze({pack:PACK_CHAT_VERSION,foxes:0xa4,zombies:0xa5,lovers:0xa6,twins:0xa7,tele:0xa8});
 export const frameMedia = Object.freeze({
   [VERSION]:'voice', [CHAT_VERSION]:'text',
   ...Object.fromEntries(Object.entries(privateChatVersions).map(([medium, version])=>[version,medium])),

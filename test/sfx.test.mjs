@@ -165,7 +165,10 @@ test('a full game.mjs progression emits dawn, dusk, wolfHowl, dawn, ended, and l
   };
 
   act(room, host, { type: 'start', turn: room.turn }, now);
-  track(); // lobby -> day => dawn
+  track(); // lobby -> first night
+  now = room.deadline;
+  advance(room, now);
+  track(); // first night -> day
 
   act(room, host, { type: 'vote', turn: room.turn }, now);
   track(); // day -> vote => dusk
@@ -198,7 +201,7 @@ test('a full game.mjs progression emits dawn, dusk, wolfHowl, dawn, ended, and l
   act(room, host, { type: 'again', turn: room.turn }, now);
   track(); // ended -> lobby => lobby
 
-  assert.deepEqual(cues, ['dawn', 'dusk', 'wolfHowl', 'dawn', 'dusk', 'ended', 'lobby']);
+  assert.deepEqual(cues, ['wolfHowl', 'dawn', 'dusk', 'wolfHowl', 'dawn', 'dusk', 'ended', 'lobby']);
 });
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -386,7 +389,7 @@ test('returning from another app clears unanswered lobby requests exactly like a
   assert.match(app, /ws\.onclose = e => \{\n    if \(ws !== socket\) return;\n    dropConnection\(\);/);
   const calls = [], log = name => () => { calls.push(name); };
   const box = vm.createContext({
-    calls, clearTimeout: log('clearTimeout'), clearPrivateChats: log('clearPrivateChats'), publishBoard: log('publishBoard'),
+    calls, clearTimeout: log('clearTimeout'), clearChatNotice: log('clearChatNotice'), publishBoard: log('publishBoard'),
     releaseMic: log('releaseMic'), clearSound: log('clearSound'), render: log('render'),
     captions: { discard: log('captions.discard') }, voice: { disable: log('voice.disable') }, call: { close: log('call.close') },
     connect: first => { calls.push('connect:' + first.type + ':' + first.code); box.socket = { close: log('next.close') }; },
@@ -394,7 +397,8 @@ test('returning from another app clears unanswered lobby requests exactly like a
   // The host changed the room voice and saved a lineup on a connection that had silently died.
   vm.runInContext(`
     var pendingLineup = { seer: 1 }, pendingVoice = false, pendingChannel = { channel: 'wolves', turn: 3 };
-    var connected = true, audienceVersion = 0, boardKey = 'old', refreshTimer = 7;
+    var connected = true, audienceVersion = 0, boardKey = 'old', refreshTimer = 7, pendingRefresh = 5;
+    var roomChats = new Map([['pack',{messages:['残す'],draft:'送らない'}]]);
     var localChat = [{ scope: 'day' }, { scope: 'lobby' }], state = {}, session = { code: 'TEST23', token: 't', name: '村主' };
     var socket = { close() { calls.push('previous.close'); } };
     ${source('dropConnection')}
@@ -404,10 +408,40 @@ test('returning from another app clears unanswered lobby requests exactly like a
   assert.equal(box.pendingLineup, null);
   assert.equal(box.pendingVoice, null);
   assert.equal(box.pendingChannel, null);
+  assert.equal(box.pendingRefresh, null);
   assert.equal(box.connected, false);
-  assert.equal(box.localChat.length, 1);
+  assert.equal(box.localChat.length, 2);
+  assert.equal(box.roomChats.get('pack').messages[0], '残す');
+  assert.equal(box.roomChats.get('pack').draft, '');
   const at = name => calls.indexOf(name);
-  for (const name of ['clearPrivateChats', 'render', 'connect:resume:TEST23', 'previous.close']) assert(at(name) >= 0, name);
-  assert(at('clearPrivateChats') < at('render') && at('render') < at('connect:resume:TEST23') && at('connect:resume:TEST23') < at('previous.close'));
+  for (const name of ['clearChatNotice', 'render', 'connect:resume:TEST23', 'previous.close']) assert(at(name) >= 0, name);
+  assert(at('clearChatNotice') < at('render') && at('render') < at('connect:resume:TEST23') && at('connect:resume:TEST23') < at('previous.close'));
   assert(!calls.includes('next.close'));
+});
+
+test('reload restores only this seat, this game, and chat memberships that continued while away', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const source = name => app.match(new RegExp('^function ' + name + '\\([^)]*\\) \\{\\n[\\s\\S]*?\\n\\}', 'm'))[0];
+  const state = {code:'ROOM22', round:2, me:3, phase:'night', turn:8, chatChannel:'wolves'};
+  const roomChats = new Map([['pack', {membership:4, messages:[]}]]);
+  const message = text => ({text,name:'参加者',time:1000});
+  const previousLine = message('前の参加時の発言');
+  const history = {...state, scope:'7/afterlife', tab:'chat', selected:'foxes',
+    local:[null, {...message('前夜の発言'),scope:'7/afterlife'}, {...message('昼の文字起こし'),scope:'day'}, {...message('壊れた時刻'),scope:'day',time:1e20}],
+    rooms:[{id:'pack',membership:2,messages:[null,previousLine]},{id:'foxes',membership:1,messages:[message('以前の部屋')]},null]};
+  const box = vm.createContext({state, roomChats, history, localChat:[], selectedChat:'main'});
+  vm.runInContext(source('scopeOf') + '\n' + source('restoreHistory'),box);
+  const restore = () => vm.runInContext('restoreHistory(history)',box);
+  assert.equal(restore(),'chat');
+  assert.equal(box.selectedChat,'main');
+  assert.deepEqual(box.localChat.map(m=>m.text),['昼の文字起こし']);
+  assert.deepEqual(roomChats.get('pack').messages,[]);
+  history.rooms[0].membership = 4;
+  restore();
+  assert.deepEqual(roomChats.get('pack').messages,[previousLine]);
+  for (const mismatch of [{code:'ELSE22'},{round:1},{me:2}]) {
+    const saved = {...history}; Object.assign(history,mismatch);
+    assert.equal(restore(),undefined);
+    Object.assign(history,saved);
+  }
 });

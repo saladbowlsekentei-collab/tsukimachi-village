@@ -61,7 +61,7 @@ export function sessionTests(local) {
     const three=await join(server,owner,'参加三',secret);
     const four=await join(server,owner,'参加四',secret);
     await saveLineup(owner.ws, {wolf:1,citizen:4});
-    const started=(await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='day')).state;
+    const started=(await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='night')).state;
     assert(!JSON.stringify(started).includes(owner.token));
     assert(!JSON.stringify(started).includes(owner.endpoint.admission));
     const gone=once(absent.ws,'close');absent.ws.close();await gone;
@@ -73,7 +73,7 @@ export function sessionTests(local) {
   test('twenty seats receive only ciphertext for their own endpoint, then vote and switch to wolf-only audio',async t=>{
     const server=await local(t),secret=newSecret();
     const owner=await login(server,'create','参加1',secret), seats=[owner];
-    await saveLineup(owner.ws, {wolf:5,citizen:15});
+    await saveLineup(owner.ws, {wolf:4,citizen:16});
     for(let n=2;n<=20;n++) {
       if (n===12) await new Promise(resolve=>setTimeout(resolve,1010));
       seats.push(await join(server,owner,'参加'+n,secret));
@@ -81,7 +81,8 @@ export function sessionTests(local) {
     const refused=await login(server,'join','満員確認',secret,owner.code,null,'error');
     assert.match(refused.response.message,/満員/);
     const started=seats.map(p=>waitFor(p.ws,m=>m.state?.phase==='day'));
-    owner.ws.send(JSON.stringify({type:'start',turn:0}));
+    const firstNight=await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='night');
+    owner.ws.send(JSON.stringify({type:'cut',turn:firstNight.state.turn}));
     const states=(await Promise.all(started)).map(m=>m.state);
     assert(states.every(s=>s.players.length===20));
     const wolf=states.findIndex(s=>s.role==='wolf'), speaker=seats[wolf], source=wolf+1;
@@ -121,7 +122,7 @@ export function sessionTests(local) {
     seats.forEach((p,i)=>p.ws.send(JSON.stringify({type:'choose',turn:vote.turn,target:i+1===eliminated?source:eliminated})));
     const next=(await night).state;
     await route(next.turn,3,wolves,PACK_CHAT_VERSION);
-    assert.equal(wolves.length,4);
+    assert.equal(wolves.length,3);
     await route(next.turn,2,wolves);
     await route(next.turn,1,wolves,CHAT_VERSION);
   });

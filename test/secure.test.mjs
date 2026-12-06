@@ -210,6 +210,16 @@ test('afterlife clients encrypt text and voice independently and stop accepting 
   await b.receive(packet.buffer,id=>seen.push(id),never);assert.equal(seen.at(-1),1);
   b.update({...b.state,turn:8,phase:'day',channel:null,chatChannel:null,voicePeers:[],chatPeers:[]});
   await b.receive(packet.buffer,never,never);
+  // 仮死の蘇る人狼と生存中の人狼には同じ夜の声が届き、墓場の席は宛先から外れる。
+  clients.forEach((c,i)=>{
+    const pack=i===1?[]:[1,3],peers=i===0?[3]:i===2?[1]:[];
+    c.update({...c.state,players,turn:9,phase:'night',pack,channel:i===1?'afterlife':'wolves',voicePeers:peers});
+  });
+  await a.transmit(new Int16Array(640),9,wire=>{packet=wire;});
+  assert.equal(packet[HEADER],3);packet[HEADER]=1;
+  await b.receive(packet.buffer,never,never);
+  const heard=[];await alive.receive(packet.buffer,id=>heard.push(id),never);
+  assert.deepEqual(heard,[1]);
   clients.forEach(c=>c.close());
 });
 
@@ -218,7 +228,7 @@ test('overlapping faction and lover chats address and decrypt only the selected 
   const secret=newSecret(), names=['一','二','三','四'];
   const endpoints=await Promise.all(names.map(async n=>newEndpoint(secret,n,await newIdentity())));
   const players=names.map((name,i)=>({id:i+1,name,alive:true,connected:true,peer:endpoints[i].peer}));
-  const rooms=[{id:'foxes',members:[1,2]},{id:'lovers-1-3',members:[1,3]},{id:'lovers-1-4',members:[1,4]}];
+  const rooms=[{id:'foxes',members:[1,2]},{id:'lovers-1-3',members:[1,3]},{id:'lovers-1-4',members:[1,4]},{id:'twins-1',members:[1,2]},{id:'tele-1',members:[1,2]},{id:'tele-2',members:[1,2]}];
   const states=players.map(p=>({code:'GROUP2',me:p.id,turn:8,phase:'vote',players,channel:null,chatChannel:null,
     factionChats:rooms.filter(r=>r.members.includes(p.id))}));
   const fail=()=>assert.fail('unexpected private delivery');

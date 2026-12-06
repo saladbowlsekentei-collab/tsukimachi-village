@@ -1,6 +1,6 @@
 import {announce, giveReading, byId, change, devotedTo, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
 
-const compulsory=new Set(['後追い','突然死','退出']);
+const compulsory=new Set(['後追い','突然死','退出','逃亡せず']);
 export function expireUnused(r,players) {
   for(const p of players)if(die(r,p,'突然死'))announce(r,p.name+' が時間切れで脱落しました。',r.day,null,'timeout');
 }
@@ -19,21 +19,26 @@ export function die(r,p,cause,forced=false) {
   r.deaths.push({p,cause,active:enabled(r,p),passive:!suppressed(r,p)});
   return true;
 }
-export function settle(r) {
+export function settle(r,nightWolves) {
   while(r.deaths.length) {
     const batch=r.deaths.splice(0), wolfLost=batch.some(d=>wolf(d.p)&&d.cause!=='仮死');
     const retaliations=[];
     for(const {p,cause,active,passive} of batch){
-      if(cause==='仮死'||cause==='退去')continue;
+      if(cause==='仮死'){
+        if(p.role==='蘇る人狼')for(const o of live(r).filter(o=>o.role==='純愛者' && o.fx.love===p.id))die(r,o,'後追い');
+        continue;
+      }
+      if(cause==='退去')continue;
+      if(active && (p.role==='baker'||p.role==='新聞配達' && !p.fx.defaultSettings))r.lostServices.add(p.role);
       const first=cause==='処刑', bitten=cause==='人狼の襲撃', attacked=bitten||cause==='狐の襲撃'||cause==='ゾンビの襲撃';
       if(first || cause==='突然死' || cause==='退出'){
         for(const m of live(r).filter(o=>o.role==='medium' && enabled(r,o))){
-          const result=r.day+'日目の霊能：'+mediumLine(p);
-          giveReading(m,result);remember(r,m.name+'の'+result);
+          const result=(r.day?r.day+'日目':'初夜')+'の霊能：'+mediumLine(p);
+          giveReading(r,m,'霊能者の霊能結果',result);remember(r,m.name+'（霊能者）の霊能結果　'+result);
         }
       }
       if(passive && ((p.role==='猫又' && (first||bitten))||(p.role==='人狼キラー' && bitten)||(p.role==='黒猫' && first))){
-        const pool=live(r).filter(o=>p.role==='黒猫'?!wolf(o):bitten?wolf(o):true);
+        const pool=bitten && nightWolves?nightWolves:live(r).filter(o=>p.role==='黒猫'?!wolf(o):bitten?wolf(o):true);
         retaliations.push(pick(pool));
       }
       if(active && p.role==='迷惑な狩人' && attacked)retaliations.push(byId(r,p.fx.guarded));
@@ -96,7 +101,7 @@ export function winners(r,side) {
     if(f.minion || f.awake)win=side==='悪魔陣営' && (f.minion?p.alive:byId(r,f.chosenMinion)?.alive);
     else if(f.partners.length)win=side==='恋人陣営' && p.alive && f.partners.some(id=>byId(r,id)?.alive);
     else if(has(p,'狐憑き'))win=side==='妖狐';
-    if (p.role==='キューピット' && !f.partners.length)win=side==='恋人陣営' && f.cupid?.every(id=>byId(r,id)?.alive);
+    if (p.role==='キューピット' && !f.partners.length && !f.minion && !f.awake)win=side==='恋人陣営' && f.cupid?.every(id=>byId(r,id)?.alive);
     if (p.role==='悪女' && !f.partners.length && !f.minion && !f.awake)win=false;
     if (zombie(p) && side==='ゾンビ陣営')win=true;
     const partyWin=win;
@@ -120,9 +125,9 @@ export function winners(r,side) {
   for(let i=0;i<followers.length;i++)for(const [id,target] of followers)if(selected.has(target))selected.add(id);
   return [...selected];
 }
-export function execute(r,p) {
+export function execute(r,p,redirected=false) {
   if(!p)return;
-  if(p.role==='貴族の息子' && !p.fx.used.proxy && enabled(r,p)){
+  if(!redirected && p.role==='貴族の息子' && !p.fx.used.proxy && enabled(r,p)){
     p.fx.used.proxy=true;p=pick(live(r).filter(o=>o!==p))||p;note(r,'処刑される人が交代しました。');
   }
   const died=die(r,p,'処刑');

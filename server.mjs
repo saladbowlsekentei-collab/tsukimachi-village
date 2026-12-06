@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { act, addPlayer, advance, canHear, changeHost, checkNewPlayer, leave, newRoom, seatLimit, view } from './game.mjs';
 import { MAX_PLAYERS, customProblem, seatsIn } from './public/rules.js';
+import { chatIds } from './role-world.mjs';
 import { HEADER, PART, VERSION, admissionText, frameMedia, safetyNumber, verifyChallenge } from './public/secure.js';
 import { SAMPLE_FILES } from './public/sfx.js';
 import { VOICE_LINES } from './public/voice.js';
@@ -116,14 +117,24 @@ export function makeServer(publicOrigin = '') {
 
 export function attachVillageSessions(wss) {
   const rooms = new Map(), sessions = new Map(), sockets = new Map();
-  function sendState(room, player) {
+  function sendState(room, player, refreshId) {
+    // Keep membership changes even while this seat is offline. A revived player may
+    // return to the same faction chat after having lost access to its old history.
+    const memberships = player.chatMemberships ??= new Map();
+    const ids = chatIds(room, player);
+    for (const id of memberships.keys()) if (!ids.includes(id)) memberships.delete(id);
+    for (const id of ids) if (!memberships.has(id)) {
+      player.membershipSerial = (player.membershipSerial || 0) + 1;
+      memberships.set(id, player.membershipSerial);
+    }
     const ws = sockets.get(player);
     if (ws?.readyState !== WebSocket.OPEN) return;
     const state = view(room, player);
+    state.chatMemberships = Object.fromEntries(memberships);
     if (room.phase === 'lobby' && player.id === room.host) {
       state.joinRequests = [...room.joinRequests.values()].map(({id,name,number}) => ({id,name,number}));
     }
-    send(ws, {type:'state', state});
+    send(ws, {type:'state', state, refreshId});
   }
   function updateHost(room) {
     const host = room.players.find(p => p.id === room.host);
@@ -163,7 +174,7 @@ export function attachVillageSessions(wss) {
       const previous = sockets.get(p);
       sockets.set(p,ws);
       previous?.close(4001, 'replaced');
-      send(ws,{type:'session', code:r.code, token:p.token});
+      send(ws,{type:'session', code:r.code, token:p.token, refreshAck:true});
       advance(r,Date.now());
       push(r);
     }
@@ -208,7 +219,7 @@ export function attachVillageSessions(wss) {
       if (ws.readyState !== WebSocket.OPEN || (player && sockets.get(player) !== ws)) { ws.close(1008); return; }
       // 回線が数秒詰まると、たまっていた声や操作が一度に届く。席のある人をそれで締め出さない。
       // 声は多すぎる分を捨てるだけにし、それでも桁違いに多い時と、操作が多すぎる時は 1013 で閉じる
-      // （画面は 1013 なら同じ席へ自動でつなぎ直す。1008 は席の記録を消して村から出てしまう）。
+      // （1013 は同じ席への再接続を促す）。
       if (binary ? ++frames > 40 : ++commands > 20) {
         if (binary && frames <= (player ? 2000 : 120)) return;
         ws.close(player ? 1013 : 1008); return;
@@ -272,7 +283,7 @@ export function attachVillageSessions(wss) {
         }
         // 待合室や感想戦でだれも操作しない時間が続いても、開いている画面からの合図でサーバーを休止させない。
         if(msg.type==='ping')return;
-        if(msg.type==='refresh'){sendState(room,player);return;}
+        if(msg.type==='refresh'){sendState(room,player,Number.isSafeInteger(msg.refreshId)?msg.refreshId:undefined);return;}
         if (msg.type === 'approve' || msg.type === 'decline') {
           if (player.id !== room.host) throw Error('村主だけが操作できます。');
           const request = room.joinRequests.get(msg.requestId);
@@ -320,7 +331,7 @@ export function attachVillageSessions(wss) {
         }
         else push(room);
       } catch (e) {
-        send(ws, { type: 'error', ...(['talkChannel','roomVoice','choose'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
+        send(ws, { type: 'error', ...(['talkChannel','roomVoice','choose','say'].includes(msg?.type)?{command:msg.type}:{}), message: e instanceof SyntaxError || !e.message || !/[ぁ-んァ-ン一-龥]/u.test(e.message) ? '入力を確認してください。' : e.message });
         if (!player) ws.close(1008);
       }
     });

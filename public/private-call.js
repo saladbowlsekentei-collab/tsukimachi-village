@@ -15,15 +15,17 @@ function route(state,version,roomId){
 }
 function audible(state,from,to,version=VERSION,roomId) {
   if (!from?.connected || !to?.connected || from.id === to.id) return false;
-  if(version!==VERSION && version!==CHAT_VERSION)return from.alive && to.alive && privateRooms(state).some(r=>
-    r.id===roomId && roomVersion(r.id)===version && r.members.includes(from.id) && r.members.includes(to.id));
+  if(version!==VERSION && version!==CHAT_VERSION)return privateRooms(state).some(r=>
+    (roomId===undefined||r.id===roomId) && roomVersion(r.id)===version && r.members.includes(from.id) && r.members.includes(to.id));
   if(version===VERSION && state.voiceEnabled===false)return false;
   if (state.phase === 'day') return from.alive;
   if (state.phase === 'appeal'||state.phase === 'defense') return from.alive && from.id===state.appealQueue[0];
   const peers=version===CHAT_VERSION?(state.chatPeers??state.voicePeers):state.voicePeers;
   if (['opening','night'].includes(state.phase) && Array.isArray(peers)) {
     const ch=route(state,version);
-    if(!ch || (ch==='afterlife'?(from.alive||to.alive):(!from.alive||!to.alive)))return false;
+    if(!ch)return false;
+    if(ch==='afterlife' && (from.alive||to.alive))return false;
+    if(ch!=='afterlife' && (!from.alive||!to.alive) && !(ch==='wolves' && state.pack?.includes(from.id) && state.pack.includes(to.id)))return false;
     return peers.includes(from.id===state.me?to.id:from.id);
   }
   if (state.phase === 'night') return from.alive && to.alive && from.role === 'wolf' && to.role === 'wolf';
@@ -124,16 +126,24 @@ export class PrivateCall {
     const version=bytes[0], chat=version!==VERSION, dedicated=chat && version!==CHAT_VERSION, counter=chat?'chatSeq':'seq';
     if (!state || !frameMedia[version] || dv.getUint32(1)!==state.turn) return;
     const from=bytes[HEADER], seq=dv.getUint32(5), entry=this.peers.get(from);
-    const roomId=dedicated?privateRooms(state).find(r=>roomVersion(r.id)===version && r.members.includes(from))?.id:undefined;
+    let roomId;
     if (!entry?.keys || seq<=entry[counter] || !audible(state,state.players.find(p=>p.id===from),this.me,version,roomId)) return;
     let pcm;
     try { pcm=await openFrame(bytes,state.me,entry.keys.receive); } catch { return; }
+    let payload;
+    if(chat){
+      try {
+        const length=new DataView(pcm).getUint16(0);
+        payload=JSON.parse(new TextDecoder().decode(new Uint8Array(pcm,2,length)));
+      } catch {return;}
+      if(!Array.isArray(payload) || typeof payload[0]!=='string')return;
+      if(dedicated)roomId=payload[0];
+    }
     if (this.state?.turn!==state.turn || route(this.state,version,roomId)!==route(state,version,roomId) || this.peers.get(from)!==entry || seq<=entry[counter] || !audible(this.state,this.state.players.find(p=>p.id===from),this.me,version,roomId)) return;
     entry[counter]=seq;
     if(!chat){play(from,new DataView(pcm));return;}
     try {
-      const length=new DataView(pcm).getUint16(0);
-      const [channel,kind,text]=JSON.parse(new TextDecoder().decode(new Uint8Array(pcm,2,length)));
+      const [channel,kind,text]=payload;
       const expected=dedicated?roomId:['opening','night'].includes(state.phase)?route(state,CHAT_VERSION):'village';
       const sender=state.players.find(p=>p.id===from);
       if(channel===expected && validMessage(kind,text) && (kind!=='caption'||!dedicated && audible(state,sender,this.me))){

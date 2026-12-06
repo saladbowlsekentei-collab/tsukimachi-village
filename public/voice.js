@@ -78,7 +78,7 @@ export function voiceLines(previous, next, scene = null) {
     case 'defense':
       return ['tie', ...mine()];
     case 'night':
-      return ['night'];
+      return next.day === 0 && from.phase === 'lobby' ? ['openingNight'] : ['night'];
     case 'judgment':
       // 道連れや眷属を選ぶ本人には「お待ちください」と言わない。
       return next.powers?.length ? [] : ['wait'];

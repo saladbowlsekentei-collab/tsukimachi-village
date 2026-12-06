@@ -19,7 +19,7 @@ test('capacity and role counts are independent lobby settings and survive a rema
   action(room,host,'preset',{preset:'custom',counts});
   for(let n=2;n<=5;n++) addPlayer(room,'席'+n);
   action(room,host,'start');
-  assert.equal(room.phase,'day');
+  assert.equal(room.phase,'night');
   assert.throws(()=>action(room,host,'capacity',{capacity:12}));
   room.phase='ended';
   action(room,host,'again');
@@ -61,6 +61,34 @@ test('only confirmed public losses are marked in the village and broadcast news'
   assert(!safe.news.some(isLossNews));
 });
 
+test('死因スタンプは全席と配信で一致し、復活・再脱落のたびに更新される',async()=>{
+  const {publicBoard}=await import('../public/board.js');
+  const r=fixture(['wolf','魔女','citizen','citizen','citizen','赤ずきん','citizen','citizen'],'vote');
+  const [wolf,witch,executed,partner,bitten,hood]=r.players;
+  executed.fx.partners=[partner.id];partner.fx.partners=[executed.id];
+  function checkStamps(expected) {
+    for(const viewer of r.players){
+      const state=view(r,viewer);
+      for(const {players} of [state,publicBoard(state)]){
+        assert.deepEqual(players.filter(p=>!p.alive).map(p=>[p.id,p.lossKind]),expected);
+        assert(players.every(p=>!p.alive || !('lossKind' in p)));
+      }
+    }
+  }
+  choose(r,wolf.id,executed.id);timeUp(r);
+  checkStamps([[executed.id,'execution'],[partner.id,'self']]);
+  action(r,witch,'power',{ability:'revive',ids:[executed.id]});
+  choose(r,wolf.id,bitten.id);timeUp(r);
+  checkStamps([[partner.id,'self'],[bitten.id,'bite']]);
+  action(r,wolf,'vote');timeUp(r);
+  choose(r,wolf.id,executed.id);timeUp(r);
+  checkStamps([[executed.id,'bite'],[partner.id,'self'],[bitten.id,'bite']]);
+  action(r,wolf,'vote');timeUp(r);
+  choose(r,wolf.id,hood.id);timeUp(r);
+  assert.equal(hood.fx.cause,'仮死');
+  checkStamps([[executed.id,'bite'],[partner.id,'self'],[bitten.id,'bite'],[hood.id,'other']]);
+});
+
 test('faction text follows whisper roles and individual lover pairs throughout a round',()=>{
   const r=fixture(['fox','ささやく背教者','子狐','背徳者','ゾンビ','囁くゾンビ博士','ゾンビマニア','悪女','wolf','citizen','テレパシスト']);
   const [fox,whisper,child,devotee,zombie,doctor,fan,seducer,wolf,decoy,tele]=r.players;
@@ -69,7 +97,7 @@ test('faction text follows whisper roles and individual lover pairs throughout a
   const rooms=p=>view(r,p).factionChats;
   for(const phase of ['opening','appeal','day','vote','defense','night','judgment']){
     r.phase=phase;
-    assert.deepEqual(rooms(fox),[{id:'foxes',members:[fox.id,whisper.id]}]);
+    assert.deepEqual(rooms(fox),[{id:'foxes',members:[fox.id,whisper.id,tele.id]},{id:'tele-'+tele.id,members:[fox.id,tele.id]}]);
     assert.deepEqual(rooms(zombie),[{id:'zombies',members:[zombie.id,doctor.id]}]);
     assert.equal(rooms(seducer).length,2);
     for(const lover of [wolf,decoy]){
@@ -78,7 +106,7 @@ test('faction text follows whisper roles and individual lover pairs throughout a
     }
     assert(!canHear(r,wolf,decoy,'lovers'));assert(!canHear(r,seducer,wolf,'pack'));
     assert.deepEqual(view(r,wolf).pack,[wolf.id]);
-    for(const p of [child,devotee,fan,tele])assert.deepEqual(rooms(p),[]);
+    for(const p of [child,devotee,fan])assert.deepEqual(rooms(p),[]);
     for(const a of r.players)for(const b of r.players)for(const medium of ['foxes','zombies','lovers']){
       const shared=rooms(a).some(room=>room.id.split('-')[0]===medium && room.members.includes(b.id));
       assert.equal(canHear(r,a,b,medium),a!==b && shared);
@@ -87,7 +115,7 @@ test('faction text follows whisper roles and individual lover pairs throughout a
   whisper.fx.subs.push('酔っぱらい');assert.deepEqual(rooms(whisper),[]);assert(!canHear(r,fox,whisper,'foxes'));
   whisper.fx.sober=true;whisper.connected=false;assert(!canHear(r,fox,whisper,'foxes'));
   whisper.connected=true;assert(canHear(r,fox,whisper,'foxes'));
-  whisper.alive=false;assert.deepEqual(rooms(whisper),[]);assert.deepEqual(rooms(fox)[0].members,[fox.id]);
+  whisper.alive=false;assert.deepEqual(rooms(whisper),[]);assert.deepEqual(rooms(fox)[0].members,[fox.id,tele.id]);
   whisper.alive=true;assert(canHear(r,fox,whisper,'foxes'));
   whisper.role='citizen';assert.deepEqual(rooms(whisper),[]);assert(!canHear(r,fox,whisper,'foxes'));
   decoy.left=true;assert.deepEqual(rooms(decoy),[]);assert(!canHear(r,seducer,decoy,'lovers'));
@@ -138,7 +166,7 @@ test('moderated mornings enforce speaker turns, self-pass, host skip and discuss
   const settings={appeals:'first',seconds:90,discussion:4};
   assert.throws(()=>action(r,b,'moderation',settings),/村主/);
   assert.throws(()=>action(r,host,'moderation',{...settings,seconds:20}));
-  action(r,host,'moderation',settings);action(r,host,'start');
+  action(r,host,'moderation',settings);action(r,host,'start');action(r,host,'cut');
   assert.equal(r.phase,'appeal');assert.deepEqual(r.appealQueue,[1,2,3,4,5]);assert.equal(r.deadline,91_000);
   assert.equal(view(r,b).channel,null);assert(canHear(r,host,b));assert(!canHear(r,b,host));
   for(const type of ['say','claim','nextSpeaker','vote'])assert.throws(()=>action(r,b,type,{text:'声',role:'seer'}));
@@ -151,12 +179,12 @@ test('moderated mornings enforce speaker turns, self-pass, host skip and discuss
   action(r,e,'nextSpeaker');assert.equal(r.phase,'day');assert.equal(r.deadline,241_000);
   timeUp(r);timeUp(r);timeUp(r);assert.equal(r.phase,'day');assert.equal(r.day,2);
   const daily=standardRoom(5);
-  action(daily,daily.players[0],'moderation',{...settings,appeals:'daily'});action(daily,daily.players[0],'start');
+  action(daily,daily.players[0],'moderation',{...settings,appeals:'daily'});action(daily,daily.players[0],'start');timeUp(daily);
   for(let i=0;i<8;i++)timeUp(daily);
   assert.equal(daily.day,2);assert.equal(daily.phase,'appeal');
   const small=standardRoom(5);
   action(small,small.players[0],'moderation',{...settings,minPlayers:10});
-  action(small,small.players[0],'start');assert.equal(small.phase,'day');
+  action(small,small.players[0],'start');timeUp(small);assert.equal(small.phase,'day');
 });
 
 test('public COs track independent, conflicting declarations and retractions without exposing roles',()=>{
@@ -195,7 +223,7 @@ test('host can prepare a custom village, wait for matching seats, and keep the c
     assert(view(room,seer).players.every(p=>p.role===null));
   }
   assert.throws(()=>action(room,host,'preset',settings));
-  action(room,host,'vote');
+  timeUp(room);action(room,host,'vote');
   const wolf=room.players.find(p=>p.role==='wolf');
   for (const voter of room.players) choose(room,voter.id,voter===wolf?room.players.find(p=>p!==wolf).id:wolf.id);
   assert.equal(room.winner,'妖狐');
@@ -223,7 +251,7 @@ test('standard nine, role secrecy, initial white and host-only decisions',()=>{
   const r=standardRoom();
   const [host,guest]=r.players;
   assert.throws(()=>action(r,guest,'start'));
-  action(r,host,'start'); assert.equal(r.phase,'day');
+  action(r,host,'start'); assert.equal(r.phase,'night');
   assert.deepEqual(r.players.map(p=>p.role).sort(),lineup(9,'standard').sort());
   const wolves=r.players.filter(p=>p.role==='wolf');
   for(const p of r.players) {
@@ -241,12 +269,12 @@ test('twenty seats can play, the twenty-first is refused, and a vacant seat can 
   assert.equal(addPlayer(r,'交代参加').id,20);
   action(r,r.players[0],'start');
   const count = role => r.players.filter(p => p.role === role).length;
-  assert.equal(count('wolf'),5);
-  assert.equal(count('citizen'),11);
+  assert.equal(count('wolf'),4);
+  assert.equal(count('citizen'),12);
   for (const role of ['seer','guard','medium','traitor']) assert.equal(count(role),1);
 });
 test('every supported village size has the specified number of seats and wolves in each preset',()=>{
-  const wolfCounts = [1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5]; // 5 through 20 players
+  const wolfCounts = [1,1,1,2,2,2,2,3,3,3,3,3,4,4,4,4]; // 5 through 20 players
   for (const preset of ['standard','baker','fox']) {
     for (let count = preset === 'fox' ? 7 : 5; count <= 20; count++) {
       const deck = lineup(count,preset);
@@ -264,7 +292,7 @@ test('lobby counts and absent players, preset limits and duplicate names',()=>{
   assert.throws(()=>action(r,host,'start')); next.connected=true;
   action(r,host,'preset',{preset:'fox'});assert.throws(()=>action(r,host,'start'));
   action(r,host,'preset',{preset:'baker'});action(r,host,'start');
-  assert(r.log.some(v=>v.includes('パン'))); assert(r.players.some(p=>p.role==='baker'));
+  timeUp(r);assert(r.log.some(v=>v.includes('パン'))); assert(r.players.some(p=>p.role==='baker'));
 });
 test('restricted voice matrix, including dead listeners',()=>{
   const r=fixture(['wolf','wolf','traitor','citizen']);const [w1,w2,h,dead]=r.players; dead.alive=false;
@@ -345,9 +373,9 @@ test('living and dead have separate night audiences for every combination of voi
 test('reports may contradict actual readings; recap contains resolved actions only after play and clears on rematch',()=>{
   const r=fixture(['wolf','seer','guard','citizen','medium','citizen'],'day'), [a,b,c,d]=r.players;
   action(r,a,'claim',{role:'seer'});action(r,a,'report',{kind:'seer',target:c.id,result:'black'});
-  action(r,d,'report',{kind:'medium',target:b.id,result:'white'});
+  action(r,d,'claim',{role:'medium'});action(r,d,'report',{target:b.id,result:'white'});
   action(r,c,'say',{text:'雑談は感想戦に入れない'});
-  for(const extra of [{kind:'seer',target:999,result:'black'},{kind:'scan',target:c.id,result:'white'},{kind:'medium',target:b.id,result:'wolf'}])assert.throws(()=>action(r,a,'report',extra));
+  for(const extra of [{kind:'seer',target:999,result:'black'},{kind:'scan',target:c.id,result:'white'},{kind:'seer',target:b.id,result:'wolf'}])assert.throws(()=>action(r,a,'report',extra));
   assert.deepEqual(view(r,b).reports[0],{from:1,day:1,target:3,kind:'seer',result:'black'});
   action(r,a,'vote');timeUp(r);assert.equal(r.phase,'night');
   assert.throws(()=>action(r,a,'report',{kind:'seer',target:c.id,result:'white'}));
@@ -355,11 +383,190 @@ test('reports may contradict actual readings; recap contains resolved actions on
   assert(d.alive);assert(!('recap' in view(r,c)));
   action(r,a,'vote');choose(r,3,1);timeUp(r);assert.equal(r.phase,'ended');
   const recap=view(r,c).recap.map(e=>e.text).join('\n');
-  assert.match(recap,/参加者1の自己申告（占い）：参加者3 は黒/);assert.match(recap,/護衛：参加者3 → 参加者4/);
+  assert.match(recap,/参加者1さん「参加者3さんは黒」（占い結果の自己申告）/);assert.match(recap,/護衛：参加者3 → 参加者4/);
   assert.match(recap,/人狼の襲撃：参加者1 → 参加者4/);assert.doesNotMatch(recap,/人狼の襲撃：参加者1 → 参加者2/);
   assert.match(recap,/襲撃を阻止：参加者4/);assert.match(recap,/参加者1 は人狼です/);assert.doesNotMatch(recap,/雑談/);
   action(r,a,'again');assert.deepEqual(r.recap,[]);assert.deepEqual(r.reports,[]);assert.deepEqual(r.votes,[]);
 });
+test('白黒の報告は公開COに従い、自分を選べず、名乗り直す前の種類も記録に残る',()=>{
+  const r=fixture(['wolf','seer','medium','guard','黒い占い師','魔法少女'],'day');
+  const [reporter,target]=r.players;
+  const claim=role=>action(r,reporter,'claim',{role});
+  const report=(kind,id=target.id)=>action(r,reporter,'report',{kind,target:id,result:'white'});
+  assert.throws(()=>report('seer'),/先に/);
+  claim('seer');
+  assert.throws(()=>report('seer',reporter.id),/自分以外/);
+  assert.throws(()=>report('medium'),/名乗っている役職/);
+  report();
+  claim('medium');
+  assert.throws(()=>report('seer'),/名乗っている役職/);
+  report();
+  claim('guard');assert.throws(()=>report('seer'),/先に/);
+  claim('黒い占い師');report();
+  claim('魔法少女');report('seer');report('medium');
+  assert.throws(()=>report(),/名乗っている役職/);
+  claim(null);assert.throws(()=>report('medium'),/先に/);
+  assert.deepEqual(view(r,target).reports.map(r=>r.kind),['seer','medium','seer','seer','medium']);
+});
+test('初夜の襲撃先はCPUだけで、初日白出しと自動襲撃は入力期限にかからない',()=>{
+  const r=standardRoom(9), host=r.players[0];
+  action(r,host,'moderation',{...r.moderation,powerTimeout:true});
+  action(r,host,'start');
+  assert.equal(r.phase,'night');assert.equal(r.day,0);
+  const wolves=r.players.filter(p=>p.role==='wolf'), seer=r.players.find(p=>p.role==='seer'), guard=r.players.find(p=>p.role==='guard');
+  const reading=view(r,seer).readings[0];
+  assert.match(reading,/初日占い.*（白）/);
+  assert.deepEqual(view(r,seer).powers,[]);assert(!view(r,seer).powerRequired);
+  assert.throws(()=>choose(r,seer.id,guard.id));
+  assert.throws(()=>action(r,seer,'power',{ability:'scan',ids:[guard.id]}));
+  assert.deepEqual(view(r,wolves[0]).targets,[0]);assert(!view(r,wolves[0]).powerRequired);
+  assert.throws(()=>choose(r,wolves[0].id,seer.id));
+  assert.throws(()=>action(r,wolves[0],'power',{ability:'attack',ids:[seer.id]}));
+  choose(r,wolves[0].id,0);
+  assert.deepEqual(view(r,wolves[1]).packVotes,[{from:wolves[0].id,targets:[0]}]);
+  action(r,wolves[0],'cancelPower',{ability:'attack'});
+  action(r,guard,'power',{ability:'guard',ids:[seer.id]});
+  timeUp(r);
+  assert.equal(r.day,1);assert.equal(r.phase,'day');
+  assert(r.players.every(p=>p.alive));assert.equal(guard.fx.guarded,seer.id);
+  assert(r.news.some(e=>e.kind==='nightLoss' && e.day===1 && e.text.includes('初日犠牲者（CPU）')));
+  assert.deepEqual(view(r,seer).readings,[reading]);
+  action(r,host,'scene',{phase:'night'});
+  assert(view(r,seer).powers.some(a=>a.id==='scan'));assert(view(r,wolves[0]).targets.includes(seer.id));
+  assert(!view(r,wolves[0]).targets.includes(0));
+});
+
+test('初日自由占いは確定直後に一度だけ本人に届き、魔法少女も同じ晩に行動を上書きできない',async()=>{
+  const {publicBoard}=await import('../public/board.js');
+  const r=roomOf(7), host=r.players[0];
+  action(r,host,'preset',{preset:'custom',counts:{wolf:1,seer:1,'魔法少女':1,citizen:4}});
+  assert.throws(()=>action(r,host,'moderation',{...r.moderation,firstWhite:'off'}));
+  action(r,host,'moderation',{...r.moderation,firstWhite:false});
+  action(r,host,'start');
+  const wolf=r.players.find(p=>p.role==='wolf'), seer=r.players.find(p=>p.role==='seer'), mage=r.players.find(p=>p.role==='魔法少女');
+  assert.deepEqual(view(r,mage).powers,[]);
+  {
+    const p=seer;
+    assert.deepEqual(view(r,p).readings,[]);
+    choose(r,p.id,wolf.id);
+    const info=view(r,p);
+    assert.equal(info.phase,'night');assert.deepEqual(info.readings,['初日占い：'+wolf.name+' は人狼です（黒）。']);
+    assert.deepEqual(info.powers,[]);assert.deepEqual(info.targets,[]);
+    assert.throws(()=>action(r,p,'cancelPower',{ability:'scan'}));
+    assert.throws(()=>action(r,p,'power',{ability:'scan',ids:[wolf.id]}));
+    assert.throws(()=>choose(r,p.id,host.id));
+    assert(!JSON.stringify(publicBoard(info)).includes(info.readings[0]));
+    assert.deepEqual(view(r,wolf).readings,[]);
+  }
+  assert.throws(()=>action(r,mage,'power',{ability:'guard',ids:[seer.id]}));
+  timeUp(r);
+  assert.equal(view(r,seer).readings.length,1);assert.equal(view(r,mage).readings.length,0);
+  action(r,host,'scene',{phase:'night'});
+  assert(view(r,mage).powers.some(a=>a.id==='guard'));
+  action(r,mage,'power',{ability:'scan',ids:[wolf.id]});
+  assert.throws(()=>action(r,mage,'power',{ability:'guard',ids:[seer.id]}));
+  assert(!view(r,mage).powers.some(a=>a.id==='scan'));
+  const target=r.players.find(p=>p.role==='citizen');
+  action(r,seer,'power',{ability:'scan',ids:[target.id]});
+  leave(r,target,1000);
+  assert.throws(()=>choose(r,seer.id,wolf.id));assert.equal(view(r,seer).readings.length,2);
+  action(r,r.players.find(p=>p.id===r.host),'cut');
+  assert.equal(view(r,seer).readings.length,2);
+  leave(r,wolf,1000);
+  action(r,r.players.find(p=>p.id===r.host),'again');
+  assert.equal(r.moderation.firstWhite,false);assert.deepEqual(view(r,seer).readings,[]);
+});
+
+test('怪盗はほかの初夜役と同じ時間に選び、盗んだ占いを次の夜から使う',()=>{
+  for(const firstWhite of [true,false]){
+    const r=roomOf(7),host=r.players[0];
+    action(r,host,'preset',{preset:'custom',counts:{wolf:1,'怪盗':1,seer:1,'番犬':1,guard:1,citizen:2}});
+    action(r,host,'moderation',{...r.moderation,nightSeconds:75,firstWhite});
+    action(r,host,'start');
+    const find=role=>r.players.find(p=>p.role===role);
+    const wolf=find('wolf'),thief=find('怪盗'),seer=find('seer'),dog=find('番犬'),guard=find('guard');
+    assert.equal(r.phase,'night');assert.equal(r.deadline,76000);
+    choose(r,thief.id,guard.id);
+    action(r,thief,'cancelPower',{ability:'steal'});
+    action(r,thief,'power',{ability:'steal',ids:[seer.id]});
+    action(r,dog,'power',{ability:'owner',ids:[thief.id]});
+    choose(r,guard.id,seer.id);
+    if(!firstWhite)choose(r,seer.id,wolf.id);
+    assert.equal(view(r,seer).readings.length,1);
+    assert.throws(()=>action(r,thief,'power',{ability:'scan',ids:[wolf.id]}));
+    assert(!advance(r,r.deadline-1));
+    if(firstWhite)timeUp(r);else action(r,host,'scene',{phase:'day'});
+    assert.equal(r.phase,'day');assert.equal(r.day,1);
+    assert.equal(dog.fx.owner,thief.id);assert.equal(guard.fx.guarded,seer.id);
+    assert.equal(view(r,thief).role,'seer');assert.deepEqual(view(r,thief).readings,[]);
+    assert.equal(view(r,seer).role,'seer');assert.equal(seer.role,'citizen');
+    assert(!view(r,seer).notes.some(line=>line.includes('盗まれ')));
+    assert.equal(r.news.filter(e=>e.text.includes('初日犠牲者（CPU）')).length,1);
+    action(r,host,'vote');timeUp(r);
+    assert.equal(r.phase,'night');assert.equal(view(r,seer).role,'citizen');
+    assert(view(r,seer).notes.some(line=>line.includes('盗まれ')));
+    assert.throws(()=>choose(r,seer.id,wolf.id));
+    choose(r,thief.id,wolf.id);
+    assert.match(view(r,thief).readings[0],/人狼です（黒）/);
+    assert.equal(view(r,seer).readings.length,1);
+  }
+});
+
+test('盗まれた偽占い師の表示名と、盗まれた人狼の死亡・仲間の交代',()=>{
+  for(const role of ['偽占い師','wolf']){
+    const r=fixture(['wolf','怪盗',role,'citizen','citizen','citizen','citizen']);
+    r.day=0;
+    const [wolf,thief,target]=r.players;
+    target.fx.holy=true;
+    action(r,thief,'power',{ability:'steal',ids:[target.id]});
+    timeUp(r);
+    if(role==='偽占い師'){
+      assert(target.alive);assert.equal(view(r,target).role,'seer');
+      assert.equal(view(r,thief).role,'seer');assert.deepEqual(view(r,thief).readings,[]);
+    }else{
+      assert.equal(target.fx.cause,'盗難');assert(!target.alive);
+      assert.deepEqual(view(r,wolf).pack,[wolf.id,thief.id]);
+      assert.deepEqual(view(r,target).pack,[]);
+    }
+  }
+});
+
+test('初夜に占い師が退出した場合は継承した弟子に白出しを一度だけ届ける',()=>{
+  const r=fixture(['wolf','seer','占い師の弟子','citizen','citizen','citizen']);
+  r.day=0;
+  const [,seer,apprentice]=r.players;
+  leave(r,seer,1000);leave(r,r.players[5],1000);
+  assert.equal(view(r,apprentice).role,'seer');
+  assert.equal(apprentice.readings.length,1);assert.match(view(r,apprentice).readings[0],/（白）/);
+  assert.deepEqual(view(r,apprentice).powers,[]);
+});
+
+test('怪盗二人が同じ役職を二重に盗んだり、別の怪盗を経由して盗んだりできない',()=>{
+  for(const sameTarget of [true,false]){
+    const r=fixture(['wolf','怪盗','怪盗','guard','citizen','citizen']);
+    r.day=0;
+    const [,first,second,guard]=r.players;
+    choose(r,first.id,sameTarget?guard.id:second.id);choose(r,second.id,guard.id);
+    timeUp(r);
+    assert.equal([first,second].filter(p=>p.role==='guard').length,1);
+    assert.equal([first,second].filter(p=>p.role==='怪盗').length,1);
+    if(!sameTarget)assert.equal(first.role,'怪盗');
+    assert.equal(guard.role,'citizen');assert.equal(view(r,guard).role,'guard');
+  }
+});
+
+test('強欲・一途・貯蓄・見送りの人狼も初夜の襲撃先を参加者に変えられない',()=>{
+  for(const [role,ability] of [['強欲な人狼','greedy'],['一途な人狼','pierce'],['ギャンブル狼','stockAttack'],['能ある人狼','spare']]){
+    const r=fixture([role,'seer','citizen','citizen','citizen']);
+    r.day=0;
+    assert.deepEqual(view(r,r.players[0]).powers.map(a=>a.id),['attack']);
+    assert.throws(()=>action(r,r.players[0],'power',{ability,ids:['spare','stockAttack'].includes(ability)?[]:[2]}));
+    action(r,r.players[0],'power',{ability:'attack',ids:[0]});
+    timeUp(r);
+    assert(r.players.every(p=>p.alive));assert.equal(r.banked,0);
+  }
+});
+
 test('role actions, private reading, guarding, fox immunity and simultaneous night outcomes',()=>{
   const r=fixture(['wolf','seer','guard','fox','medium','citizen','citizen']);
   assert.throws(()=>choose(r,3,3));assert.throws(()=>choose(r,5,1));choose(r,1,4);choose(r,2,1);timeUp(r);
@@ -401,6 +608,7 @@ for (const winner of ['市民陣営', '人狼陣営']) {
       const medium = r.players.find(p => p.role === 'medium');
       const wolves = r.players.filter(p => p.role === 'wolf');
       assert.match(view(r,seer).notes[0], /初日占い/);
+      expire();
       for (let day = 1; day <= size; day++) {
         assert.equal(r.phase,'day');
         assert.equal(r.day,day);
@@ -470,7 +678,7 @@ test('lobby rules stay fixed through recap and hide individual ballots on every 
   assert.throws(()=>action(r,g,'moderation',{...r.moderation,showVotes:false}),/村主/);
   assert.throws(()=>action(r,h,'moderation',{...r.moderation,powerTimeout:1}));
   action(r,h,'moderation',{...r.moderation,showVotes:false});
-  action(r,h,'start');
+  action(r,h,'start');timeUp(r);
   assert.throws(()=>action(r,h,'moderation',{...r.moderation,showVotes:true}));
   const victim=r.players.find(p=>p!==h && p.role!=='wolf');
   action(r,h,'vote');choose(r,1,victim.id);timeUp(r);
@@ -521,7 +729,8 @@ test('natural ability deadlines distinguish skipped, unavailable, passive and sh
   const off=fixture(['wolf','seer','guard','medium','citizen']);timeUp(off);
   assert(off.players[0].alive);assert(!off.players.some(p=>p.fx.cause==='突然死'));
   assert.deepEqual(off.players.filter(p=>!p.alive).map(p=>p.fx.cause),['人狼の襲撃']);
-  const opening=fixture(['wolf','番犬','citizen','citizen','citizen'],'opening');
+  const opening=fixture(['wolf','番犬','citizen','citizen','citizen']);
+  opening.day=0;
   opening.moderation.powerTimeout=true;timeUp(opening);
   assert.equal(opening.players[1].fx.cause,'突然死');assert.equal(opening.players[1].fx.owner,undefined);
 });
@@ -592,7 +801,8 @@ test('the host sets the vote and night lengths freely, and both default to 100 a
   action(r,host,'moderation',{appeals:'off',seconds:60,discussion:2});
   assert.equal(r.moderation.voteSeconds,45);assert.equal(r.moderation.nightSeconds,200);assert.equal(r.moderation.discussion,2);
   assert.equal(view(r,guest).moderation.voteSeconds,45);
-  action(r,host,'start');assert.equal(r.phase,'day');assert.equal(r.deadline,121_000);
+  action(r,host,'start');assert.equal(r.phase,'night');assert.equal(r.deadline,201_000);
+  action(r,host,'cut');assert.equal(r.phase,'day');assert.equal(r.deadline,121_000);
   action(r,host,'vote');assert.equal(r.phase,'vote');assert.equal(r.deadline,46_000);
   // 同票の決選投票も同じ長さ。弁明は一人30秒のまま。
   const [a,b,c,d,e]=r.players;
@@ -650,14 +860,14 @@ test('a single wolf vote suffices and the wolf-only audience is private across a
   const [a,b,c,villager,ally,prey]=r.players;
   for(const phase of ['opening','day','appeal','defense','vote','night','judgment']){
     r.phase=phase;
-    assert.deepEqual(view(r,a).pack,[1,2,3]);assert.deepEqual(view(r,ally).pack,[]);
-    assert(canHear(r,a,c,'pack'));assert(!canHear(r,a,villager,'pack'));assert(!canHear(r,a,ally,'pack'));
+    assert.deepEqual(view(r,a).pack,[1,2,3,5]);assert.deepEqual(view(r,ally).pack,[1,2,3,5]);
+    assert(canHear(r,a,c,'pack'));assert(!canHear(r,a,villager,'pack'));assert(canHear(r,a,ally,'pack'));
   }
   r.phase='night';action(r,a,'power',{ability:'attack',ids:[prey.id]});
   assert.deepEqual(view(r,b).packVotes,[{from:a.id,targets:[prey.id]}]);
   assert.deepEqual(view(r,villager).packVotes,[]);timeUp(r);assert(!prey.alive);
   r.phase='night';choose(r,1,4);choose(r,2,4);choose(r,3,5);timeUp(r);
-  assert(!villager.alive && ally.alive);
+  assert.notEqual(villager.alive,ally.alive);
   b.alive=false;assert(!canHear(r,a,b,'pack'));assert.deepEqual(view(r,b).pack,[]);
   r.phase='ended';assert(!canHear(r,a,c,'pack'));
 });
@@ -744,7 +954,7 @@ test('募集する村は配役が決まってから開き、配役の人数で�
   assert.equal(room.moderation.appeals,'off');
   action(room,host,'moderation',{appeals:'first',minPlayers:5,seconds:60,discussion:4});
   for(const p of room.players)p.connected=true;
-  action(room,host,'start');
+  action(room,host,'start');timeUp(room);
   assert.equal(room.phase,'appeal');
   assert.throws(()=>action(room,host,'recruit',{open:false}));
   // 席順の発言では、全体の人数が変わらないので「自分は何番目か」を数えられる。

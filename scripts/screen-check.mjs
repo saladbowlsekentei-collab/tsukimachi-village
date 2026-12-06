@@ -39,14 +39,17 @@ const init = key => {
   const secret = () => { for (let i = 0; i < sessionStorage.length; i++) { try { const v = JSON.parse(sessionStorage.getItem(sessionStorage.key(i))); if (v?.secret) return v.secret; } catch {} } return key; };
   const seatPlayer = async (name, roomKey) => {
     const p = sim.game.addPlayer(sim.room, name);
-    p.peer = (await sim.secure.newEndpoint(roomKey, name, await sim.secure.newIdentity())).peer;
+    const endpoint = await sim.secure.newEndpoint(roomKey, name, await sim.secure.newIdentity());
+    sim.endpoints.set(p.id, endpoint);
+    p.peer = endpoint.peer;
     return p;
   };
-  sim.push = () => {
+  sim.endpoints = new Map();
+  sim.push = refreshId => {
     if (!sim.player || sim.player.left || !sim.room.players.includes(sim.player)) return;
     const state = sim.game.view(sim.room, sim.player);
     if (sim.room.phase === 'lobby' && sim.player.id === sim.room.host) state.joinRequests = [];
-    deliver(sim.ws, { type: 'state', state: JSON.parse(JSON.stringify(state)) });
+    deliver(sim.ws, { type: 'state', state: JSON.parse(JSON.stringify(state)), refreshId });
   };
   sim.add = async names => { for (const name of names) await seatPlayer(name, secret()); sim.push(); };
   sim.host = () => sim.room.players.find(p => p.id === sim.room.host);
@@ -56,13 +59,21 @@ const init = key => {
   class FakeSocket {
     static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
     constructor() {
-      this.readyState = 1; sim.ws = this; sim.player = null; sim.room = null;
+      this.readyState = 1; sim.ws = this;
       ready.then(([game, secure, rules]) => { sim.game = game; sim.secure = secure; sim.rules = rules; deliver(this, { type: 'challenge', nonce: 'A'.repeat(43) }); });
     }
     async send(data) {
       const msg = JSON.parse(data);
       sim.sent.push(msg);
-      if (!sim.player) {
+      if (msg.type === 'resume' && sim.player) {
+        if (sim.player.peer.identity !== msg.peer.identity) throw Error('復帰した席の端末が違います。');
+        sim.player.peer = msg.peer;
+        deliver(this, {type:'session', code:sim.room.code, token:'t'});
+        sim.push();
+        return;
+      }
+      if (msg.type === 'refresh') { sim.push(msg.refreshId); return; }
+      if (msg.type === 'create' || msg.type === 'join') {
         if (msg.type === 'create') {
           sim.room = sim.game.newRoom('SIMUL8', msg.voiceEnabled, msg.capacity ? { capacity: msg.capacity } : {});
           sim.player = sim.game.addPlayer(sim.room, msg.name);
@@ -103,7 +114,8 @@ async function open(viewport, path = '/') {
       const card = world.list.find(v => v.code === url.searchParams.get('v'));
       return card && !world.gone ? json(200, { ...card, key: KEY }) : json(404, { message: 'この村は、いま参加者を募集していません。' });
     }
-    let file = url.pathname === '/' ? 'public/index.html' : url.pathname.startsWith('/__sim/') ? url.pathname.slice(7) : 'public' + url.pathname;
+    const pages = {'/':'public/index.html', '/broadcast':'public/broadcast.html'};
+    const file = pages[url.pathname] || (url.pathname.startsWith('/__sim/') ? url.pathname.slice(7) : 'public' + url.pathname);
     if (file.includes('..')) return route.fulfill({ status: 404 });
     try {
       // game.mjs の一部は Node の乱数を使う。ページの中では同じ形の代わりを渡す。
@@ -125,6 +137,262 @@ const pressed = (page, id) => page.locator('#' + id).getAttribute('aria-pressed'
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const tab = (page, id) => page.click('#tab-' + id);
 const room = (page, fn, arg) => page.evaluate(fn, arg);
+
+// 配信者が2日目の途中で開いたウィンドウへ、参加画面から実際の BroadcastChannel で盤面を渡す。
+{
+  const page = await open({width:1280,height:720});
+  await page.click('#createTab');
+  await page.fill('#name', 'コハク');
+  await page.click('#enter');
+  await page.waitForSelector('#room:not([hidden])');
+  await room(page, async () => {
+    const sim = window.__sim;
+    await sim.add(['アオ','ユキ','サクラ','ソラ','ヒナ','アカネ','ツバキ','ルリ','ハル','セナ','ユズ','アサヒ','ミナト','ハク','カナデ','ナギ','マヒル','シオン','ミドリ']);
+    const r = sim.room, players = r.players;
+    const act = (p, type, fields = {}) => sim.game.act(r, p, {type, turn:r.turn, ...fields}, Date.now());
+    act(players[0], 'preset', {preset:'custom',counts:{wolf:4,citizen:12,seer:1,medium:1,guard:1,traitor:1}});
+    act(players[0], 'start'); act(players[0], 'cut');
+    for (const [i, role] of ['seer','medium','guard','seer','medium'].entries()) act(players[i], 'claim', {role});
+    act(players[0], 'report', {kind:'seer',target:players[7].id,result:'white'});
+    act(players[3], 'report', {kind:'seer',target:players[8].id,result:'black'});
+    act(players[0], 'say', {text:'今日は占いの結果から話しましょう。'});
+    r.day = 2;
+    for (const [index,cause] of [[4,'後追い'],[6,'人狼の襲撃'],[9,'処刑']]) {
+      players[index].alive = false;
+      players[index].fx.cause = cause;
+    }
+    r.news.push({day:1,kind:'execution',text:'ハル が処刑されました。'}, {day:2,kind:'nightLoss',text:'アカネ が夜に倒れました。'});
+    r.votes.push({day:1,runoff:false,result:'ハル が処刑されました。',rows:players.map(p=>({voter:p.id,target:players[9].id})),graveRows:[]});
+    act(players[1], 'report', {kind:'medium',target:players[9].id,result:'black'});
+    act(players[0], 'report', {kind:'seer',target:players[5].id,result:'white'});
+    for (const [i, text] of ['昨夜の結果をお願いします。','ハルさんを調べました。','投票先も確認してみます。','ヒナさんは白でした。'].entries()) act(players[i], 'say', {text});
+    sim.push();
+  });
+  await tab(page, 'all');
+  const popup = page.context().waitForEvent('page');
+  await page.click('#openBroadcast');
+  const capture = await popup;
+  await capture.waitForSelector('.board-message');
+  check(await text(capture, '.board-day') === '2日目' && await capture.locator('.board-seat').count() === 20 &&
+    await text(capture, '.board-roster .board-caption span') === '全20人　／　生存 17人　脱落 3人', '2日目から配信を開くと20席の生存・脱落を表示する');
+  check(await text(capture, '.board-message:first-child p') === 'ヒナさんは白でした。' && await text(capture, '.board-message:last-child small') === '1日目',
+    '村全体のチャットが日付・発言者付きで新しい順に届く');
+  for (const [width,height] of [[1920,1080],[1280,720],[390,844]]) {
+    await capture.setViewportSize({width,height});
+    await page.setViewportSize({width,height});
+    for (const [screen, selector, target] of [['全体','#miniSeats',page],['通話','#voiceSeats',page],['配信','.board-seats',capture]]) {
+      if (target === page) await tab(page, screen === '全体' ? 'all' : 'voice');
+      const stamps = await target.locator(selector + ' .loss-stamp').evaluateAll(nodes => nodes.map(stamp=>{
+        const box = stamp.getBoundingClientRect(), seat = stamp.closest('li').getBoundingClientRect();
+        const fits = box.width > 0 && box.left >= seat.left && box.right <= seat.right;
+        return [stamp.textContent, stamp.dataset.kind, !!stamp.querySelector('svg path') && fits];
+      }));
+      check(JSON.stringify(stamps) === JSON.stringify([['自死','self',true],['噛まれ','bite',true],['吊られ','execution',true]]),
+        width + 'pxの' + screen + 'で、3種類の死因の絵と文字が各席に収まる');
+    }
+    const fits = await capture.evaluate(() => {
+      const bounds = el => el.getBoundingClientRect();
+      const panels = [...document.querySelectorAll('.board-roster,.board-chat,.board-history,.board-progress,.board-deck')];
+      const roster = bounds(panels[0]);
+      return document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth &&
+        panels.every(el => bounds(el).height > 0 && bounds(el).bottom <= innerHeight) &&
+        [...document.querySelectorAll('.board-seat')].every(el => bounds(el).top >= roster.top && bounds(el).bottom <= roster.bottom) &&
+        ['.board-name','.board-message p','.board-history-text','.news-text'].every(s => {
+          const el = document.querySelector(s), clip = el.closest('.board-scroll,.board-roster');
+          return bounds(el).height > 0 && bounds(el).bottom <= bounds(clip).bottom;
+        });
+    });
+    check(fits, width + '×' + height + 'で全席とチャット・CO・進行の最新行が一枚に収まる');
+    if (width >= 1280) {
+      const compact = await capture.evaluate(() => {
+        const seats = document.querySelector('.board-seats').getBoundingClientRect();
+        const progress = document.querySelector('.board-progress').getBoundingClientRect();
+        const roster = document.querySelector('.board-roster').getBoundingClientRect();
+        const chat = document.querySelector('.board-chat').getBoundingClientRect();
+        return seats.width * seats.height < innerWidth * innerHeight * .09 &&
+          progress.width > roster.width && progress.top === roster.top && progress.bottom === chat.bottom;
+      });
+      check(compact, width + '×' + height + 'で20席が画面の9%以内に収まり、村の進行が名簿とチャットの隣に広く表示される');
+    }
+    await capture.screenshot({path:OUT + '配信用-' + width + '.png'});
+  }
+  await capture.setViewportSize({width:1280,height:720});
+  await capture.click('#older-claims summary');
+  await room(page, () => window.__sim.asHost({type:'say',text:'次はソラさん、お願いします。'}));
+  await capture.waitForFunction(() => document.querySelector('.board-message p')?.textContent === '次はソラさん、お願いします。');
+  check(await capture.locator('#older-claims').evaluate(d => d.open) && await capture.locator('.board-message').count() === 5,
+    'チャットの更新で6件目が入れ替わり、開いたCO履歴を保つ');
+  await room(page, () => {
+    const sim = window.__sim;
+    sim.room.phase = 'defense'; sim.room.appealQueue = [1,2]; sim.push();
+  });
+  await capture.waitForSelector('.board-speaking');
+  check((await text(capture, '.board-speaking')).includes('次に話す人　アオ') && (await text(capture, '.board-seat[data-status=speaker]')).includes('コハク'),
+    '弁明に入ると現在と次の発言者がヘッダーと席で分かる');
+  await room(page, () => { const sim = window.__sim; sim.room.phase = 'night'; sim.push(); });
+  await capture.waitForSelector('#broadcastBoard[data-phase="night"]');
+  check((await text(capture, '.board-latest-loss')).includes('アカネ が夜に倒れました。') && (await text(capture, '.board-message:first-child')).includes('次はソラさん'),
+    '夜も昼の公開発言と直近の脱落を表示する');
+  await room(page, () => {
+    const sim = window.__sim;
+    sim.room.phase = 'ended'; sim.asHost({type:'again'});
+  });
+  await capture.waitForSelector('#broadcastBoard[data-phase="lobby"]');
+  check(!await page.locator('#miniSeats .loss-stamp,#voiceSeats .loss-stamp').count() && !await capture.locator('.loss-stamp').count(), '再戦すると全体・通話・配信のスタンプが消える');
+  check(!await capture.locator('.board-message,.board-history-row,.board-seat-claim').count(), '再戦の配信に前の村の発言・CO・報告が残らない');
+  await page.context().close();
+}
+
+// Exercise both delivery paths: public state updates and a real encrypted chat between simulated seats.
+for (const width of [1280, 390]) {
+  const page = await open({width, height:844});
+  await page.click('#createTab');
+  await page.fill('#name', 'コハク');
+  await page.click('#enter');
+  await page.locator('#room').waitFor();
+  await room(page, async () => {
+    const sim = window.__sim;
+    await sim.add(['アオ', 'ユキ', 'ナギ', 'ハル', 'ミドリ', 'ソラ']);
+    const r = sim.room, me = sim.player, sender = r.players[1];
+    sim.asHost({type:'preset', preset:'custom', counts:{wolf:2,citizen:5,'恋人':2}});
+    sim.asHost({type:'start'}); sim.asHost({type:'cut'});
+    for (const p of r.players) {
+      p.role = p.id <= 2 ? 'wolf' : 'citizen';
+      p.fx.partners = p.id <= 2 ? [3-p.id] : [];
+    }
+    sim.push();
+    const {PrivateCall, roomVersion} = await import('/private-call.js');
+    const client = new PrivateCall(sim.endpoints.get(sender.id), msg => { throw Error(msg); });
+    client.update(sim.game.view(r, sender));
+    sim.senderReady = () => {
+      client.update(sim.game.view(r, sender));
+      return [...client.peers.values()].every(peer => peer.keys);
+    };
+    sim.say = text => {
+      sim.game.act(r,sender,{type:'say', turn:r.turn, text},Date.now()); sim.push();
+    };
+    sim.whisper = async (roomId, text, kind = 'typed') => {
+      client.update(sim.game.view(r, sender));
+      const {HEADER, PART, CHAT_VERSION} = sim.secure;
+      let delivery;
+      await client.sendChat(kind,text,()=>true, wire => {
+        for (let pos=HEADER; pos<wire.length; pos+=PART) {
+          if (wire[pos] !== me.id) continue;
+          const frame = new Uint8Array(HEADER+PART);
+          frame.set(wire.subarray(0,HEADER)); frame.set(wire.subarray(pos,pos+PART),HEADER); frame[HEADER] = sender.id;
+          delivery = sim.ws.onmessage({data:frame.buffer});
+        }
+      }, roomId ? roomVersion(roomId) : CHAT_VERSION, roomId);
+      await delivery;
+      return !!delivery;
+    };
+  });
+  await page.waitForFunction(() => window.__sim.senderReady() && document.querySelector('#mastPhase').textContent.includes('昼'));
+  await tab(page,'all');
+  const popup = page.context().waitForEvent('page');
+  await page.click('#openBroadcast');
+  const capture = await popup;
+  await capture.locator('.board-roster').waitFor();
+  await page.bringToFront();
+  await tab(page,'co');
+  await room(page, () => window.__sim.asHost({type:'say', text:'自分の発言'}));
+  await page.waitForFunction(() => document.querySelector('#chatFeed').textContent.includes('自分の発言'));
+  const bubble = page.locator('#chatNotice');
+  check(await bubble.isHidden(), width+'px：自分の発言では通知しない');
+  await page.focus('#tab-co');
+  const longPublic='村への発言です。'.repeat(20);
+  await room(page, line => window.__sim.say(line), longPublic);
+  await bubble.waitFor();
+  const layout = await bubble.evaluate(async el=>{
+    await Promise.all(el.getAnimations().map(animation=>animation.finished));
+    const box = el.getBoundingClientRect(), dock = el.parentElement.getBoundingClientRect();
+    const content = document.getElementById('workspace').getBoundingClientRect();
+    return {fits:box.right <= innerWidth && box.top >= content.bottom && box.left > dock.left &&
+      box.right > dock.right-25 && (innerWidth > 680 || box.bottom <= document.querySelector('.rail').getBoundingClientRect().top),
+      focus:document.activeElement.id};
+  });
+  check(layout.fits && await text(page,'#chatNoticeRoom') === '村全体' && await bubble.getAttribute('data-tone') === 'village' &&
+    layout.focus === 'tab-co',width+'px：人狼の公開発言も村全体の色で右に出て、操作とタブに重ならずフォーカスを保つ',JSON.stringify(layout));
+  const previewText=page.locator('#chatNoticeText');
+  const clippedToOneLine=el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).textOverflow==='ellipsis'
+    && el.clientHeight<=Math.ceil(parseFloat(getComputedStyle(el).lineHeight));
+  check(await previewText.evaluate(clippedToOneLine), width+'px：160文字の村チャットでも通知本文は1行に収まる');
+  await bubble.click();
+  check(await page.locator('#chatFeed .msg-body p').last().textContent()===longPublic, width+'px：通知を押すと村チャットに160文字すべて表示される');
+  await tab(page,'co');
+  await room(page, () => window.__sim.say('ひとつ前の発言'));
+  await bubble.waitFor();
+  await room(page, () => window.__sim.say('新しい発言'));
+  await page.waitForFunction(()=>document.querySelector('#chatNoticeText').textContent === '新しい発言');
+  await bubble.click();
+  check(await page.locator('#view-chat').isVisible() && await bubble.isHidden() && (await text(page,'#chatFeed')).includes('新しい発言'),
+    width+'px：連投は最新の1件になり、押すと村チャットが開く');
+  await room(page, () => window.__sim.whisper('pack','相談その一'));
+  check(await bubble.isHidden() && await page.locator('#chatPicker [data-room="pack"] small').isVisible(),width+'px：チャット中は他の部屋の新着を未読印だけで知らせる');
+  await tab(page,'voice');
+  await room(page, () => window.__sim.whisper('pack','人狼の相談'));
+  await bubble.waitFor();
+  check(await bubble.getAttribute('data-tone') === 'wolf' && await text(page,'#chatNoticeRoom') === '人狼' &&
+    await text(page,'#chatNoticeSender') === 'アオ' && await text(page,'#chatNoticeText') === '人狼の相談',
+    width+'px：通話中に受信・復号した人狼チャットは赤い専用通知に出る');
+  await bubble.click();
+  check(await page.locator('#chatPicker [data-room="pack"]').getAttribute('aria-pressed') === 'true' &&
+    (await text(page,'#privateFeed')).includes('人狼の相談'),width+'px：専用通知から正しい秘密の会話を直接開ける');
+  const longPrivate='A'.repeat(159)+'終';
+  await tab(page,'voice');
+  await room(page, line=>window.__sim.whisper('pack',line), longPrivate);
+  await bubble.waitFor();
+  check(await previewText.evaluate(clippedToOneLine),width+'px：空白のない160文字の人狼チャットでも通知本文は1行に収まる');
+  await bubble.click();
+  const privateLine=page.locator('#privateFeed .msg-body p').last();
+  check(await privateLine.textContent()===longPrivate && await privateLine.evaluate(el=>el.scrollWidth<=el.clientWidth),
+    width+'px：人狼チャットでは長文の末尾まで折り返して読める');
+  await room(page, () => { const ws = window.__sim.ws; ws.readyState=3; ws.onclose({code:1006}); });
+  await page.waitForFunction(() => window.__sim.sent.some(m=>m.type==='resume') && !document.querySelector('#privateText').disabled && window.__sim.senderReady());
+  check(await privateLine.textContent()===longPrivate && await page.locator('#privateFeed .msg-body p').count()===3,
+    width+'px：自動再接続後も同じ人狼の部屋を開き、受信済みの3件を一度ずつ読める');
+  await tab(page,'stage');
+  await room(page, () => window.__sim.whisper('lovers-1-2','二人の相談'));
+  await bubble.waitFor();
+  check(await bubble.getAttribute('data-tone') === 'private' && (await text(page,'#chatNoticeRoom')).includes('恋人') &&
+    await text(page,'#chatNoticeText') === '二人の相談',width+'px：同じ送信者でも恋人の会話は中央の別の通知になる');
+  check(!await capture.locator('#chatNotice').count() && !/二人の相談|人狼の相談/.test(await text(capture,'.game-board')),
+    width+'px：配信用画面に専用チャットの通知や本文が出ない');
+  await room(page, () => {
+    const sim=window.__sim;
+    sim.player.fx.partners=[]; sim.room.players[1].fx.partners=[]; sim.push();
+  });
+  await bubble.waitFor({state:'hidden'});
+  check(!(await bubble.textContent()).includes('二人の相談'),width+'px：恋人の会話に参加できなくなると通知の本文も消える');
+  const captionDelivered = await room(page, () => window.__sim.whisper(null,'音声からの発言','caption'));
+  check(captionDelivered && await bubble.isHidden() && (await page.locator('#chatFeed').textContent()).includes('音声からの発言'),
+    width+'px：文字起こしは履歴に入り、通知で発言を遮らない');
+  await tab(page,'all');
+  await room(page, () => window.__sim.say('時間で閉じる発言'));
+  await bubble.waitFor();
+  await page.screenshot({path:OUT+'チャット通知-'+width+'.png',animations:'disabled'});
+  await bubble.waitFor({state:'hidden',timeout:8000});
+  await room(page, () => window.__sim.push());
+  await tab(page,'chat'); await tab(page,'all');
+  check(await bubble.isHidden() && (await page.locator('#chatNoticeText').textContent()) === '',
+    width+'px：通知は自動で消え、同じ履歴の再受信やタブ移動で再表示しない');
+  await room(page, () => {
+    const sim = window.__sim, r = sim.room;
+    r.phase = 'night'; r.turn++;
+    for (const p of r.players.slice(0,2)) { p.alive=false; p.fx.cause='処刑'; }
+    sim.push();
+  });
+  await page.waitForFunction(()=>document.querySelector('#chatChannel').textContent === 'あの世チャット');
+  await room(page, () => window.__sim.whisper(null,'あの世の発言'));
+  await bubble.waitFor();
+  check(await text(page,'#chatNoticeRoom') === 'あの世チャット' && await bubble.getAttribute('data-room') === 'main' &&
+    await bubble.getAttribute('data-tone') === 'afterlife',width+'px：夜の通常送信でも、届いたあの世の発言に正しい会話先が付く');
+  await room(page, () => { const sim=window.__sim; sim.room.phase='day'; sim.room.turn++; sim.room.day++; sim.push(); });
+  await bubble.waitFor({state:'hidden'});
+  check(!(await page.locator('#chatFeed').textContent()).includes('あの世の発言') && !(await bubble.textContent()).includes('あの世の発言'),
+    width+'px：夜明けにあの世の履歴と通知が一緒に消える');
+  await page.context().close();
+}
 
 // ═════════ 参加者：一人で来て、村の一覧から5人目として入る ═════════
 for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['PC', { width: 1280, height: 900 }]]) {
@@ -207,6 +475,12 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   check(alert.includes('5人そろいました') && alert.includes('村主が開始を押すと始まります。'), '待合室に「5人そろいました」と出る', alert);
   check((await text(page, '#mastAlive')) === '参加 5 / 5 人', '見出しの人数は、配役の人数（5人）が基準', await text(page, '#mastAlive'));
   await page.screenshot({ path: OUT + label + '-3-待合室.png' });
+  await tab(page, 'stage');
+  check(await page.locator('#moderationPreview').isVisible() && (await text(page, '#plannedSeats')).includes('定員') &&
+    (await text(page, '#actionBody')).includes('村全体のボイスはオン') &&
+    !await page.locator('#moderationCard :is(input,select,button):visible,#lobbyCapacity:visible,#editCounts:visible,#roomVoice:visible').count() &&
+    !await page.getByRole('button', {name:'ゲームを始める'}).count(),
+    '参加者の待合室では村の決まりを読め、開始・配役編集・定員・司会・ボイスの操作は見えない');
 
   // 相手ごとに声を消す
   await tab(page, 'voice');
@@ -225,16 +499,43 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await page.waitForSelector('#roleGuideDialog[open]');
   const role = await room(page, () => window.__sim.rules.roles[window.__sim.player.role][0]);
   check((await text(page, '#roleGuideTitle')) === role && await page.locator('#roleStartTip').isVisible(), '始まると同時に、自分の役職（' + role + '）の説明がひらく');
-  check((await text(page, '#roleStartTip')).includes('はじめは聞くだけでも大丈夫'), 'はじめての人向けの一言が添えてある');
+  check((await text(page, '#roleStartTip')).includes('夜の行動は「全体」で選べます'), 'はじめての人向けの一言が添えてある');
   await page.locator('#roleGuideDialog').screenshot({ path: OUT + label + '-5-役職.png' });
   await page.click('#closeRoleGuide');
-  await page.locator('[data-my-role]').first().evaluate(b => b.click());
+  check(await page.locator('#myRoleName').isVisible() && await text(page, '#myRoleName') === role, '説明を閉じても、本人の役職名が見える');
+  await page.click('#reveal');
   await page.waitForSelector('#roleGuideDialog[open]');
   check(await page.locator('#roleStartTip').isHidden(), 'あとで自分で開いた時は、開始時の一言は出ない');
   await page.click('#closeRoleGuide');
 
+  check(await page.locator('#hostControls').isHidden(), '参加者の全体には村主専用の進行操作を表示しない');
+  const previousHost = await room(page, () => {
+    const sim = window.__sim, previous = sim.room.host;
+    sim.room.host = sim.player.id; sim.push(); return previous;
+  });
+  await page.locator('#cutScene').waitFor();
+  check(await text(page, '#hostControls h2') === '村主専用の進行操作' && await page.locator('#hostControls summary').isVisible(),
+    '村主を引き継ぐと時間カットと場面移動がその席に現れる');
+  await room(page, id => { const sim = window.__sim; sim.room.host = id; sim.push(); }, previousHost);
+  await page.locator('#hostControls').waitFor({state:'hidden'});
+  check(await page.locator('#cutScene').isHidden(), '村主が交代すると元の村主の時間カットも消える');
+
+  check(await room(page, () => window.__sim.room.phase) === 'night' && (await text(page, '#heroNote')).includes('初日犠牲者（CPU）'), '募集した村も初夜から始まり、CPUの襲撃が案内される');
+  const originalSeat = await room(page, () => {
+    const sim = window.__sim, id = sim.player.id;
+    sim.player = sim.room.players.find(p => p.role === 'seer'); sim.push();
+    return id;
+  });
+  await page.waitForFunction(() => document.querySelector('#lastReading').textContent.includes('（白）'));
+  check(await page.locator('#readingPanel').isVisible() && await page.locator('form[data-ability="scan"]').count() === 0, '初日白出しでは初夜に白判定が届き、手動で占う欄は出ない');
+  await room(page, id => {
+    const sim = window.__sim;
+    sim.player = sim.room.players.find(p => p.id === id); sim.finish();
+  }, originalSeat);
+  await page.waitForSelector('#speakerStrip:not([hidden])');
   // 最初の朝：席順で一人ずつ、自分の順番が分かる
   check(await room(page, () => window.__sim.room.phase) === 'appeal', '募集した村の最初の朝は、席順の発言から始まる');
+  check(await page.locator('#overviewClaimButton').isDisabled() && (await text(page,'#overviewClaimButton')).includes('自分の発言順'), label + '：発言を待つ人にはCOできるタイミングが分かる');
   const next = (await text(page, '#speakerNext')).replace(/\s+/g, ' ');
   check(next === '次に話す人 ミドリさん' && (await text(page, '#speakerOrder')) === 'あなたは5番目', '5人目に入った人には「あなたは5番目」と出る', next + ' ／ ' + await text(page, '#speakerOrder'));
   const orderBox = await page.locator('#speakerOrder').boundingBox();
@@ -251,6 +552,12 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   check(await page.locator('#speakerOrder').isHidden(), '次が自分の時は「次に話す人（あなた）」だけにする', (await text(page, '#speakerNext')).replace(/\s+/g, ' '));
   await room(page, () => window.__sim.finish());
   await page.waitForFunction(() => document.querySelector('#starterTip').textContent.startsWith('あなたの番です'));
+  const claimButton = page.locator('#overviewClaimButton');
+  check(await claimButton.isEnabled() && await claimButton.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.height >= 44 && r.top >= 0 && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===el;
+  }), label + '：自分の番になると、スクロールせず全体のCOボタンを押せる');
+  await page.screenshot({path:OUT + label + '-全体のCO.png'});
   check(true, '自分の番には「あなたの番です。一言だけでも大丈夫」と出る', await text(page, '#starterTip'));
   await room(page, () => window.__sim.finish());
   await page.waitForFunction(() => window.__sim.room.phase === 'day');
@@ -264,10 +571,18 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await out.fill('#villageNick', 'ユズ');
   await out.click('#enterVillage');
   await out.waitForSelector('#room:not([hidden])');
+  await tab(out,'stage');
+  if(label==='PC'){
+    await out.click('#verifyPeople');await out.locator('#verifyDialog[open]').waitFor();
+  }else{
+    await out.click('#mobileLeaveBtn');await out.locator('#leaveDialog[open]').waitFor();
+  }
   await room(out, () => window.__sim.expire('村主がこの席を外しました。'));
   await out.waitForSelector('#homeScreen:not([hidden])');
   await out.waitForSelector('.village-card');
   check((await text(out, '#message')) === '村主がこの席を外しました。' && await pressed(out, 'findTab') === 'true', '席を外された人には理由が出て、「村を探す」に戻る');
+  check(!await out.locator('dialog[open]').count() && !await out.locator('#fingerprints').textContent(),
+    label+'：席を外された後は確認画面が閉じ、前の村の端末番号も消える');
   await out.context().close();
 }
 
@@ -312,6 +627,9 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   // 進行タブ：募集の切り替えと、席を外す
   await tab(page, 'stage');
   check((await text(page, '#actionTitle')) === '参加者を集める' && await page.getByRole('button', { name: '募集を止める' }).isVisible(), '「進行」に「参加者を集める」と「募集を止める」が出る');
+  check(await page.locator('#lobbyCapacity').isVisible() && await page.locator('#editCounts').isVisible() &&
+    await page.locator('#roomVoice').isVisible() && await page.locator('#moderationEditor').isVisible(),
+    '村主の待合室では定員・配役・村全体のボイス・司会設定を操作できる');
   await page.locator('#actionBody details summary', { hasText: '入ってきた人の席を外す' }).click();
   const row = page.locator('#actionBody details .tool-row', { hasText: 'ユズさん' });
   await row.getByRole('button', { name: '席を外す' }).click();
@@ -350,6 +668,7 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   const sentTypes = await room(friends, () => window.__sim.sent.map(m => m.type).join());
   check(sentTypes === 'create' && await room(friends, () => !window.__sim.room.open && !window.__sim.room.public), '友達だけの村は、作っても配役も募集も送らない', sentTypes);
   const strip = (await text(friends, '#allAlert')).replace(/\s+/g, ' ');
+  check(await friends.locator('#reveal').isHidden(), '配役前の待合室では自分の役職欄は出ない');
   check(strip.includes('村コード SIMUL8（待合室）') && (await text(friends, '#mastAlive')) === '参加 5 / 20 人', '友達だけの村の待合室の帯と人数は今までどおり', strip);
   await tab(friends, 'voice');
   await friends.waitForFunction(() => document.querySelectorAll('#voiceSeats li').length === 5);
@@ -366,12 +685,168 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await friends.locator('#recruitDialog').screenshot({ path: OUT + label + '-10-募集の確認.png' });
   await friends.click('#cancelRecruit');
   check(await room(friends, () => !window.__sim.room.public && window.__sim.sent.every(m => m.type !== 'recruit')), '「やめる」を押せば、何も送らず友達だけの村のまま');
-  // 友達だけのまま始める：役職はひとりでに開かない・順番や一言は出ない
+  // この村は初日白出しをオフにして、占う本人の画面で判定の到着を確かめる。
+  await room(friends, () => window.__sim.asHost({type:'preset',preset:'custom',counts:{wolf:1,seer:1,medium:1,'怪盗':1,citizen:1}}));
+  check(await friends.locator('#firstWhite').isChecked(), '初日白出しの初期設定はオン');
+  await friends.uncheck('#firstWhite');
+  await friends.click('#saveModeration');
+  await friends.waitForFunction(() => window.__sim.room.moderation.firstWhite === false);
   await friends.getByRole('button', { name: 'ゲームを始める' }).first().click();
   await friends.waitForFunction(() => window.__sim.room.phase !== 'lobby');
-  await friends.waitForTimeout(400);
-  check(await room(friends, () => window.__sim.room.phase) === 'day' && await friends.locator('#roleGuideDialog').evaluate(d => !d.open), '友達だけの村は今までどおり、自由討論から始まり、役職はひとりでに開かない');
+  await friends.waitForSelector('#myRoleName');
+  check(await room(friends, () => window.__sim.room.phase) === 'night' && await friends.locator('#roleGuideDialog').evaluate(d => !d.open), '友達だけの村も初夜から始まり、役職はひとりでに開かない');
+  const myRole = await room(friends, () => window.__sim.rules.roles[window.__sim.player.role][0]);
+  for (const id of ['all', 'voice', 'chat', 'co', 'stage']) {
+    await tab(friends, id);
+    await friends.locator('#workspace').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const roleVisible = await friends.locator('#myRoleName').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
+    });
+    check(roleVisible && await text(friends, '#myRoleName') === myRole, id + 'タブをスクロールしても自分の役職名が見える');
+  }
   check(await friends.locator('#starterTip').isHidden() && await friends.locator('#miniCoPlain').isHidden() && await friends.locator('#coPlain').isHidden(), '友達だけの村には、はじめての人向けの一言を出さない');
+  const asRole = role => room(friends, role => {
+    const sim = window.__sim;
+    sim.player = sim.room.players.find(p => p.role === role);
+    sim.push();
+    return sim.player.id;
+  }, role);
+  await tab(friends, 'all');
+  const wolfId = await asRole('wolf');
+  const bite = friends.locator('form[data-ability="attack"]');
+  await bite.getByRole('button', {name:'初日犠牲者（CPU）'}).click();
+  check(await bite.getByRole('button').count() === 1, '初夜に人狼が選べる噛み先はCPU一人だけ');
+  const seerId = await room(friends, () => window.__sim.room.players.find(p => p.role === 'seer').id);
+  await asRole('怪盗');
+  const steal = friends.locator('form[data-ability="steal"]');
+  await steal.locator('select').selectOption(String(seerId));
+  await steal.getByRole('button', {name:'この相手に決定'}).click();
+  await steal.getByText('選択済み').waitFor();
+  check((await text(friends, '#instruction')).includes('次の日の夜') && (await text(friends, '#mastPhase')) === '初夜', '怪盗は初夜に盗む相手を選べて、能力を使える晩が案内される');
+  await asRole('seer');
+  const scan = friends.locator('form[data-ability="scan"]');
+  await scan.locator('select').selectOption(String(wolfId));
+  await scan.getByRole('button', {name:'この相手を占う'}).click();
+  await friends.waitForFunction(() => document.activeElement.id === 'readingPanel');
+  check(await scan.count() === 0 && (await text(friends, '#readingTitle')) === '占い師の占い結果（自分だけ）' && (await text(friends, '#lastReading')).includes('人狼です（黒）') && (await text(friends, '#mastPhase')) === '初夜', '占った直後、初夜のまま「占い師の占い結果」に黒判定が出る');
+  await tab(friends, 'chat');
+  check(await friends.locator('#readingPanel').isVisible() && (await text(friends, '#lastReading')).includes('（黒）'), 'チャットを開いても自分の占い結果を読み返せる');
+  await asRole('medium');
+  await friends.waitForFunction(() => document.querySelector('#readingTitle').textContent.includes('霊能結果'));
+  check(!(await text(friends, '#lastReading')).includes('（黒）'), '霊能者の画面には占い師の結果が出ない');
+  await room(friends, () => window.__sim.finish());
+  await asRole('seer');
+  await friends.waitForFunction(() => document.querySelector('#myRoleName').textContent === '占い師');
+  check((await text(friends, '#lastReading')).includes('占う相手を決定すると') && await scan.count() === 0, '盗んだ占い師には初夜の占い結果が移らず、昼にはまだ占えない');
+  const mediumId = await asRole('medium');
+  await tab(friends, 'co');
+  await friends.locator('.my-claim summary').click();
+  check(await friends.locator('#reportForm').isHidden(), '役職を名乗る前は報告フォームを表示しない');
+  const {citizen, wolf} = await room(friends, () => {
+    const {players} = window.__sim.room;
+    return Object.fromEntries(['citizen','wolf'].map(role => {
+      const {id, name} = players.find(p => p.role === role);
+      return [role, {id, name}];
+    }));
+  });
+  for (const [kind, target, result] of [['seer', wolf, 'black'], ['medium', citizen, 'white']]) {
+    await friends.selectOption('#claimRole', kind);
+    await friends.click('#claimSubmit');
+    const submit = friends.getByRole('button', {name:kind === 'seer' ? '占い結果を報告' : '霊能結果を報告', exact:true});
+    await submit.waitFor();
+    check(await friends.locator('#reportForm select').count() === 2 && await friends.locator('#reportForm button:visible').count() === 1
+      && !await friends.locator('#reportTarget option[value="' + mediumId + '"]').count(), '名乗った役職の報告では自分以外の相手と白黒だけ選べる（' + kind + '）');
+    await friends.selectOption('#reportTarget', String(target.id));
+    await friends.selectOption('#reportResult', result);
+    await submit.click();
+    const panel = friends.locator('#coRows [data-role="' + kind + '"]');
+    const quote = '「' + target.name + 'さんは' + (result === 'black' ? '黒' : '白') + '」';
+    await panel.locator('.record-name .co-report-line').filter({hasText:quote}).waitFor();
+    check(await panel.locator('.record-name .co-report-line').textContent() === quote, 'CO表は名前の横にセリフで報告を表示する（' + kind + '）');
+    if (kind === 'seer') await panel.screenshot({ path: OUT + label + '-11-占い報告.png' });
+    if (kind === 'medium') {
+      await panel.locator('.earlier-co-results summary').click();
+      check((await panel.locator('.earlier-co-results').innerText()).includes('占い結果 「' + wolf.name + 'さんは黒」'), '同じ日の名乗り直しでも、前の役職の報告は種類付きで読み返せる');
+    }
+  }
+  if (!await friends.locator('#reportArchive').evaluate(details => details.open)) await friends.click('#reportArchive summary');
+  await friends.waitForFunction(() => document.querySelectorAll('#reportList li').length === 2);
+  const reportSection = heading => friends.locator('#reportList section').filter({has:friends.getByRole('heading', {name:heading, exact:true})});
+  const seerReports = await reportSection('占い結果の報告').innerText(), mediumReports = await reportSection('霊能結果の報告').innerText();
+  check(seerReports.includes(wolf.name) && !seerReports.includes(citizen.name) && mediumReports.includes(citizen.name) && !mediumReports.includes(wolf.name), '公開報告の履歴は報告した時点のCOに合わせて分かれる');
+  const broadcast = await room(friends, async () => {
+    const {room, player, game} = window.__sim;
+    const {publicBoard, drawBoard} = await import('/board.js');
+    const root = document.createElement('div');
+    drawBoard(root, publicBoard(game.view(room, player)));
+    return Object.fromEntries([...root.querySelectorAll('.board-history-columns section')].map(section => [section.querySelector('h3').textContent, section.textContent]));
+  });
+  check(broadcast['占い結果の報告']?.includes(wolf.name) && !broadcast['占い結果の報告'].includes(citizen.name) && broadcast['霊能結果の報告']?.includes(citizen.name) && !broadcast['霊能結果の報告'].includes(wolf.name), '配信用画面でも占い報告と霊能報告にそれぞれ該当する相手だけが出る');
+  await tab(friends, 'chat');
+  await room(friends, () => window.__sim.asHost({type:'vote'}));
+  await friends.click('#openBallotCo');
+  check(await text(friends, '#ballotCoRows .record-name .co-report-line') === '「' + citizen.name + 'さんは白」', '投票から開くCO表でも最新の報告がセリフで読める');
+  await friends.click('#closeBallotCo');
+  await room(friends, () => {
+    const sim = window.__sim;
+    const target = sim.room.players.find(p => p.role === 'citizen');
+    sim.game.act(sim.room, sim.player, {type:'choose',turn:sim.room.turn,target:target.id}, Date.now());
+    sim.finish();
+  });
+  await friends.waitForFunction(() => document.querySelector('#lastReading').textContent.includes('（白）'));
+  check((await text(friends, '#readingTitle')) === '霊能者の霊能結果（自分だけ）' && (await text(friends, '#lastReading')).includes('人狼ではありませんでした（白）'), '開いているタブの「霊能者の霊能結果」で処刑直後の白判定が読める');
+  check(await overflow(friends) <= 0, label + '：個人結果が横にはみ出さない');
+  await tab(friends, 'stage');
+  const journal = friends.locator('#journalEvents');
+  const rows = await journal.locator('li').allTextContents();
+  check(rows.findIndex(t => t.includes('占い師 CO')) >= 0 &&
+    rows.findIndex(t => t.includes('霊能者 CO')) > rows.findIndex(t => t.includes('占い師 CO')) &&
+    rows.some(t => t.includes('処刑') && t.includes(citizen.name)) &&
+    rows.some(t => t.includes('自分だけ') && t.includes('霊能結果')), '同日のCO変更・処刑・本人だけの霊能結果が進行記録に残る');
+  check(await friends.locator('#actionCard').isHidden() && await friends.locator('#readingPanel').isHidden() &&
+    await overflow(friends) <= 0, label + '：進行は記録を先頭に表示し、横にはみ出さない');
+  await friends.screenshot({path:OUT + label + '-進行記録.png'});
+  await friends.selectOption('#journalDay','0');
+  check(!(await journal.innerText()).includes('霊能結果'), '初夜に切り替えると翌日の記録は混ざらない');
+  await tab(friends,'all');
+  await room(friends, () => {
+    const sim = window.__sim;
+    sim.player.role = '偽占い師';
+    sim.player.fx.subs = ['酔っぱらい'];
+    sim.push();
+  });
+  await friends.waitForFunction(() => document.querySelector('#myRoleName').textContent === '市民');
+  check(await friends.locator('#myRoleSubs').isHidden(), '酔っている間は市民と表示し、サブ役職を伏せる');
+  await room(friends, () => { window.__sim.player.fx.sober = true; window.__sim.push(); });
+  await friends.waitForFunction(() => document.querySelector('#myRoleName').textContent === '占い師');
+  check(await friends.locator('#myRoleSubs').isVisible() && (await text(friends, '#myRoleSubs')).includes('酔っぱらい'), '酔いが覚めると本人に見える本役職とサブ役職に切り替わる');
+  await room(friends, () => {
+    const sim=window.__sim;
+    sim.player.role='蘇る人狼';sim.player.alive=false;sim.player.fx.cause='仮死';sim.push();
+  });
+  await tab(friends,'chat');
+  const wolfChat=friends.locator('#chatPicker [data-room="pack"]');
+  await wolfChat.click();
+  check(await friends.locator('#privateText').isEnabled() && (await text(friends,'#privateHeading')).includes('人狼'),label+'：仮死の蘇る人狼は人狼チャットを開ける');
+  await room(friends, () => {
+    const sim=window.__sim;sim.player.role='赤ずきん';sim.push();
+  });
+  await friends.waitForFunction(()=>!document.querySelector('#chatPicker [data-room="pack"]'));
+  check(await friends.locator('#privateText').isDisabled() && !await friends.locator('#privateChatCard').isVisible(),label+'：仮死の赤ずきんには人狼チャットの入力欄が残らない');
+  await room(friends, () => {
+    const sim=window.__sim;sim.player.alive=true;sim.player.role='偽占い師';delete sim.player.fx.cause;sim.push();
+  });
+  await room(friends, () => {
+    const sim = window.__sim;
+    sim.game.leave(sim.room, sim.room.players.find(p => p.role === 'wolf'), Date.now());
+    sim.push();
+  });
+  await friends.waitForSelector('#recapCard:not([hidden])', { state: 'attached' });
+  check(await friends.locator('#reveal').isHidden(), '感想戦に入ると対戦中の役職欄を閉じる');
+  await room(friends, () => window.__sim.asHost({type:'again'}));
+  await friends.waitForFunction(() => window.__sim.room.phase === 'lobby');
+  check(await friends.locator('#reveal').isHidden() && !(await friends.locator('#myRoleName').textContent()), '再戦の待合室に前の役職名を残さない');
   await friends.context().close();
 
   // 友達だけの村から、あとで募集に切り替える
@@ -389,6 +864,13 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await later.waitForFunction(() => window.__sim.room.open === true);
   check(await room(later, () => /^[\w-]{43}$/.test(window.__sim.sent.at(-1).key) && window.__sim.room.moderation.appeals === 'first'), '「募集する」を押すと鍵を預けて募集が始まる');
   await later.waitForFunction(() => document.querySelector('#actionTitle').textContent === '参加者を集める');
+  check(await room(later, async () => {
+    const numbers = document.getElementById('verifyPeople').onclick();
+    await window.__sim.ws.onmessage({data:JSON.stringify({type:'expired',message:'村との接続が終了しました。'})});
+    await numbers;
+    return !document.getElementById('homeScreen').hidden && !document.getElementById('verifyDialog').open
+      && !document.getElementById('fingerprints').childElementCount;
+  }), label+'：番号の計算中に村を離れても、前の村の確認画面が開き直さない');
   await later.context().close();
 }
 
@@ -403,6 +885,112 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await page.context().close();
 }
 
+// Open the same standalone file that participants use from their desktop.
+{
+  const context = await browser.newContext({viewport:{width:1440,height:1000}, offline:true});
+  const page = await context.newPage();
+  page.on('pageerror', e => { problems.push('プレイデモ：' + e.message); });
+  await page.goto(new URL('../mockups/月待ち村のプレイデモ.html',import.meta.url).href);
+  const game = page.frameLocator('#client');
+  const preview = page.frameLocator('#notice-frame'), bubble = preview.locator('#chatNotice');
+  const tryNotices = page.getByRole('button',{name:'チャット通知を試す'});
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:width===390?844:1000});
+    const entry = await tryNotices.boundingBox();
+    check(entry && entry.y>=0 && entry.y+entry.height<=page.viewportSize().height, width+'pxの最初の画面から通知を試せる');
+    await tryNotices.click();
+    for(const [name,tone,side,sender] of [['村全体','village','right','アオ'],['人狼','wolf','left','ナギ'],['恋人','private','center','ハル']]){
+      if(name!=='村全体')await page.locator('#notice-choices').getByRole('button',{name,exact:true}).click();
+      await bubble.waitFor();
+      await bubble.evaluate(b=>Promise.all(b.getAnimations().map(a=>a.finished)));
+      const b=await bubble.boundingBox(), frame=await page.locator('#notice-frame').boundingBox();
+      const left=b.x-frame.x, right=frame.x+frame.width-b.x-b.width;
+      check(await bubble.getAttribute('data-tone')===tone && (await preview.locator('#chatNoticeRoom').innerText()).includes(name)
+        && await preview.locator('#chatNoticeSender').innerText()===sender
+        && (side==='right'?left>right:side==='left'?right>left:Math.abs(right-left)<2)
+        && b.y>=0 && b.y+b.height<=page.viewportSize().height, width+'pxの通知見本で'+name+'の吹き出しと送信者が画面内の所定の位置に出る');
+      if(width===390 && name==='村全体'){
+        await page.screenshot({path:join(OUT,'デモのチャット通知.png')});
+        await bubble.focus();
+        await preview.locator('#tab-all').focus();
+        await page.waitForTimeout(5200);
+        check(await bubble.isVisible(), '通知の見本はキーボードのフォーカスが移っても5秒で消えない');
+        if(await bubble.isHidden())await page.locator('#notice-choices button[value="typed"]').click();
+      }
+      const message=await preview.locator('#chatNoticeText').innerText();
+      await bubble.click();
+      check(await preview.locator('#tab-chat').getAttribute('aria-selected')==='true'
+        && (await preview.locator(name==='村全体'?'#chatFeed':'#privateFeed').innerText()).includes(message),
+        width+'pxの'+name+'の通知を押すと、その発言のある会話が開く');
+    }
+    if(width===390){
+      await preview.locator('#mobileHelpBtn').click();
+      await preview.locator('#help[open]').waitFor();
+      await page.locator('#notice-choices button[value="pack"]').click();
+      check(await preview.locator('#help').isHidden() && await bubble.isVisible() && await bubble.getAttribute('data-tone')==='wolf',
+        '見本の遊び方を開いたまま人狼を選んでも、選んだ通知が表示される');
+      await page.click('#close-notices');
+    }else await page.keyboard.press('Escape');
+    await page.locator('#notice-demo').waitFor({state:'hidden'});
+    check(await game.locator('#tab-all').getAttribute('aria-selected')==='true' && await page.locator('#jump').inputValue()==='0'
+      && await game.locator('#chatNotice').isHidden(), width+'pxの通知見本を閉じると元の待合室に戻る');
+  }
+  await page.click('#phone');
+  await page.click('#route button[value="2"]');
+  await game.locator('#tab-all').click();
+  check(await game.getByRole('button',{name:'発言を終える',exact:true}).count() === 1,
+    'デモの朝、全体に発言を終えるボタンが一つだけある');
+  const claimButton = game.locator('#overviewClaimButton'), editor = game.locator('#overviewClaimPanel');
+  await claimButton.click();
+  check(await editor.locator('#claimRole').inputValue() === '' && await editor.locator('#claimSubmit').isDisabled(), '最初のCOは名乗る役職を自分で選ぶ');
+  await editor.locator('#claimRole').selectOption('seer');
+  check(await game.locator('#miniClaimsEmpty').isVisible(), '役職を選ぶだけでは村に公開されない');
+  await editor.getByRole('button',{name:'占い師でCOする',exact:true}).click();
+  await editor.locator('#reportTarget').selectOption('2');
+  await editor.locator('#reportSubmit').click();
+  check((await claimButton.innerText()).includes('占い師でCO中') && (await editor.locator('#overviewLastReport').innerText()).includes('ユキさんは白'), '全体で占い師COと白報告が完結し、公開した内容が読める');
+  await editor.locator('#claimRole').selectOption('wolf');
+  await editor.getByRole('button',{name:'人狼でCOする',exact:true}).click();
+  check((await claimButton.innerText()).includes('人狼でCO中') && !await editor.locator('#reportForm').isVisible(), '全体から別の役職へ名乗り直せる');
+  await editor.locator('#retractClaim').click();
+  await game.locator('#tab-stage').click();
+  check((await game.locator('#journalEvents').innerText()).includes('アオ：CO撤回'), '全体からのCO撤回も進行記録に載る');
+  await game.locator('#tab-all').click();
+  await claimButton.click();
+  await game.locator('#finishMySpeech').click();
+  check(await claimButton.isDisabled() && !await editor.isVisible(), '次の発言者に交代すると開いていたCO欄が閉じる');
+  await page.click('#route button[value="8"]');
+  await game.locator('#tab-all').click();
+  check(await game.locator('#chatNotice').isHidden(), 'デモを2日目から開いても、それまでの履歴で通知は出ない');
+  check(await game.locator('#miniSeats [data-seat="2"] .loss-stamp').innerText() === '噛まれ' &&
+    await game.locator('#miniSeats [data-seat="6"] .loss-stamp').innerText() === '吊られ', 'デモでもユキの噛まれとナギの吊られが席に出る');
+  await game.locator('#tab-stage').click();
+  await game.locator('#journalDay').selectOption('1');
+  const entries = game.locator('#journalEvents');
+  const diary = await entries.innerText();
+  check(diary.includes('ナギ が処刑') && diary.includes('レン は人狼です（黒）') && diary.includes('アオ：占い師 CO'),
+    'デスクトップ用デモの進行で、1日目の処刑・本人の占い・COが一緒に読める');
+  await game.locator('#journalDay').selectOption('');
+  check((await entries.innerText()).includes('人狼の襲撃で死亡：ユキ'), 'デモの最新日には夜明けに公表された犠牲者が出る');
+  await game.locator('#tab-co').click();
+  await game.locator('#coDay').selectOption('1');
+  await game.locator('#tab-all').click();
+  await claimButton.click();
+  check(await editor.locator('#claimRole').isEnabled(), '過去のCO表を読んだ後も全体で今日のCOができる');
+  await game.locator('#tab-co').click();
+  await game.locator('#tableClaim summary').click();
+  check(await game.locator('#coDay').inputValue() === '1' && await game.locator('#tableClaim #claimRole').isDisabled(), 'CO表に戻ると開いていた日が保たれ、過去の日は閲覧のみ');
+  await game.locator('#tab-stage').click();
+  await page.selectOption('#seat','7');
+  await game.locator('#journalDay').selectOption('1');
+  check((await entries.innerText()).includes('ナギ が処刑') && !await entries.locator('.personal').count(),
+    'デモで市民の席に切り替えると占い師の判定は出ない');
+  await page.click('#route button[value="4"]');
+  await game.locator('#confirmBallot').waitFor();
+  check(await game.locator('#view-all #ballotChoices').isVisible(), 'デモの夕方は全体で投票する');
+  check(!await claimButton.isVisible(), '投票の時間は全体のCOボタンを閉じる');
+  await context.close();
+}
 await browser.close();
 console.log('画像の出力先: ' + OUT);
 console.log(problems.length ? '\n問題 ' + problems.length + ' 件:\n' + problems.join('\n') : '\nすべて確認できました');

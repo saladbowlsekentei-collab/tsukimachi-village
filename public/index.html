@@ -33,6 +33,8 @@
 <main id="home">
 <section class="landscape"><canvas class="scene" aria-hidden="true"></canvas><div class="title-block"><p class="subtitle">ブラウザで遊ぶボイス人狼</p><h1>月待ち村</h1><p class="intro">声を聞いて、<br>人狼を見つけよう。</p></div></section>
 <section class="entry"><div class="entry-inner"><h2>村の入口</h2>
+<fieldset id="resumeSeats" hidden><legend>このブラウザで参加した村</legend><div class="tool-row"></div></fieldset>
+<button type="button" class="ghost" id="cancelResume" hidden>復帰を中断して入口に戻る</button>
 <div class="switch" id="entryTabs" aria-label="入村方法"><button id="findTab" type="button" aria-pressed="true">村を探す</button><button id="createTab" type="button" aria-pressed="false">村をつくる</button><button id="joinTab" type="button" aria-pressed="false">招待リンク</button></div>
 <div id="villageBrowser">
 <div class="card-head"><h3 id="villagesTitle">いま遊べる村</h3><button type="button" class="linkbtn" id="refreshVillages">更新</button></div>
@@ -64,10 +66,12 @@
 <div id="room" class="shell" hidden>
 <aside class="rail">
 <button type="button" class="brand rail-brand" id="railBrand" aria-label="月待ち村（村を退出）"><span class="mark" aria-hidden="true">☾</span><div><b>月待ち村</b><small>ボイス人狼</small></div></button>
+<button type="button" class="my-role" id="reveal" aria-haspopup="dialog" aria-controls="roleGuideDialog" title="役職の説明と個人の結果を見る" hidden>
+<span class="my-role-text"><span>自分の役職</span><strong id="myRoleName"></strong><small id="myRoleSubs" hidden></small></span>
+<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button>
 <nav id="tabs" role="tablist" aria-label="ゲーム画面"></nav>
 <div class="rail-footer">
 <div class="rail-actions">
-<button type="button" class="rail-btn" data-my-role aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>自分の役職</span></button>
 <button type="button" class="rail-btn" id="sfxToggle" aria-pressed="true"><svg class="icon" aria-hidden="true"><use id="sfxToggleIcon" href="#i-sound"/></svg><span id="sfxToggleLabel">効果音 オン</span></button>
 <button type="button" class="rail-btn" id="roomHelpBtn"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>遊び方</span></button>
 <button type="button" class="rail-btn" id="leave"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>村を退出</span></button>
@@ -80,7 +84,6 @@
 <div class="mobile-bar">
 <span class="mobile-brand"><span class="mark" aria-hidden="true">☾</span><b>月待ち村</b></span>
 <div class="mobile-actions">
-<button type="button" class="mobile-btn" data-my-role aria-haspopup="dialog" hidden>自分の役職</button>
 <button type="button" class="mobile-btn" id="mobileSfxToggle" aria-label="効果音の切り替え" aria-pressed="true"><svg class="icon" aria-hidden="true"><use id="mobileSfxIcon" href="#i-sound"/></svg></button>
 <button type="button" class="mobile-btn" id="mobileHelpBtn">遊び方</button>
 <button type="button" class="mobile-btn" id="mobileLeaveBtn">退出</button>
@@ -96,23 +99,39 @@
 
 <ol id="lossNotice" class="loss-notice" aria-label="直近の脱落のお知らせ" aria-live="polite" aria-atomic="true" hidden></ol>
 
+<section id="readingPanel" aria-labelledby="readingTitle" tabindex="-1" hidden>
+<h2 id="readingTitle"></h2><p id="lastReading" role="status" aria-atomic="true"></p>
+<details id="earlierReadings" hidden><summary>以前の結果</summary><ul></ul></details>
+</section>
+
 <section class="pane" id="view-all" role="tabpanel" aria-labelledby="tab-all">
+<div id="overviewClaim" class="overview-claim" hidden>
+<button type="button" id="overviewClaimButton" aria-expanded="false" aria-controls="overviewClaimPanel">
+<svg class="icon claim-flag" aria-hidden="true"><use href="#i-co"/></svg>
+<span><b id="overviewClaimTitle">COする</b><small id="overviewClaimHint">村のみんなに役職を名乗る</small></span>
+<svg class="icon claim-arrow" aria-hidden="true"><use href="#i-chevron"/></svg>
+</button>
+<div id="overviewClaimPanel" hidden></div>
+</div>
+<div id="overviewTurn"></div>
 <section class="card alert-strip" id="allAlert" hidden></section>
 <p class="card starter-tip" id="starterTip" hidden></p>
-<section class="card" id="newsCard" hidden><div class="card-head"><h2>村の出来事</h2><button type="button" class="linkbtn" id="openVillageHistory">進行履歴を見る →</button></div><ol id="newsFeed" class="village-news" aria-live="polite"></ol></section>
-<section class="card" id="personalCard" hidden><h2>自分に届いた情報</h2><p id="packNames" hidden></p><button type="button" class="secondary" data-open="chat" id="openPrivateChat" hidden>人狼専用チャットを開く</button><h3 id="readingTitle" hidden>あなたの占い・霊能結果</h3><p id="lastReading" hidden></p><details id="earlierReadings" hidden><summary>以前の結果</summary><ul></ul></details></section>
-<section class="card wide" id="miniLineupCard" hidden><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-stage"/></svg>この村の配役</h2><button type="button" class="linkbtn" id="allStageBtn" data-open="stage">進行を開く <span aria-hidden="true">→</span></button></div><p class="subtle" id="miniLineupSummary"></p><div class="lineup-entries" id="miniLineupChips"></div></section>
+<button type="button" class="linkbtn journal-link" id="openVillageHistory" hidden>村の進行記録を見る →</button>
+<section class="card" id="personalCard" hidden><h2>自分に届いた情報</h2><p id="packNames" hidden></p><button type="button" class="secondary" data-open="chat" id="openPrivateChat" hidden>人狼専用チャットを開く</button></section>
+<section class="card wide" id="miniLineupCard" hidden><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-stage"/></svg>この村の配役</h2><button type="button" class="linkbtn" data-open="stage">配役を見る <span aria-hidden="true">→</span></button></div><p class="subtle" id="miniLineupSummary"></p><div class="lineup-entries" id="miniLineupChips"></div></section>
 <div class="overview-grid">
 <section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>通話</h2><button type="button" class="linkbtn" data-open="voice">通話を開く <span aria-hidden="true">→</span></button></div><ul class="people-mini" id="miniSeats"></ul></section>
 <section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>チャット</h2><button type="button" class="linkbtn" data-open="chat">チャットを開く <span aria-hidden="true">→</span></button></div><div class="feed compact" id="miniChat"></div></section>
 <section class="card wide" id="miniClaimsCard"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表</h2><button type="button" class="linkbtn" data-open="co">CO表を開く <span aria-hidden="true">→</span></button></div><ul class="claim-list" id="miniClaims"></ul><p class="empty" id="miniClaimsEmpty" hidden>まだCOはありません。</p><p class="subtle" id="miniCoPlain" hidden>CO表は「自分は占い師です」のように役職を名乗った人の一覧です。本当かどうかは、話を聞いて見きわめます。</p></section>
 
 </div>
+<div id="overviewSettings"></div>
 </section>
 
 <section class="pane" id="view-stage" role="tabpanel" aria-labelledby="tab-stage" hidden>
-<div class="stage-layout">
-<div class="stage-main">
+<div class="stage-layout" id="villageSettings">
+<div class="stage-main" id="lobbyMain">
+<div class="turn-controls" id="turnControls">
 <section class="card" id="actionCard" tabindex="-1"><ol class="phase-track" aria-label="この日の進行"><li data-step="day">昼の議論</li><li data-step="vote">投票</li><li data-step="night">夜の行動</li></ol>
 <h2 class="section-title" id="actionTitle" tabindex="-1"></h2><p class="subtle" id="instruction"></p><section id="ballotArea" aria-labelledby="actionTitle" hidden>
 <button type="button" id="openBallotCo" class="secondary" aria-haspopup="dialog">CO表を確認</button>
@@ -121,27 +140,26 @@
 <button type="button" id="confirmBallot" class="primary" disabled>投票先を選んでください</button>
 </section>
 <div id="actionBody"></div><div id="powers"></div><p id="packBallots" hidden></p><p id="timeoutHint" hidden></p></section>
-<section class="card" id="historyCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">村の出来事</h2><button type="button" class="linkbtn" data-open="co">CO表を見る →</button></div><ol id="stageNews" class="village-news"></ol><details id="olderStageNews" hidden><summary>以前の出来事</summary><ol class="village-news"></ol></details><details><summary>進行ログを見る</summary><ol id="history"></ol></details></section>
-<section class="card" id="hostControls" hidden><h2>村主の進行操作</h2><div class="tool-row"><button type="button" class="secondary" id="cutScene">残り時間をカット</button><button type="button" class="secondary" id="extendDay" hidden></button></div>
+<section class="card" id="hostControls" hidden><h2>村主専用の進行操作</h2><div class="tool-row"><button type="button" class="secondary" id="cutScene">残り時間をカット</button><button type="button" class="secondary" id="extendDay" hidden></button></div>
 <details><summary>場面を指定して移動</summary><label for="sceneTarget">移動先</label><select id="sceneTarget"></select><p class="subtle">夕方から直接移動すると投票は取り消されます。夜から移動すると、選択済みの夜の行動を処理します。</p><button type="button" class="secondary" id="forceScene">この場面へ移動</button></details></section>
+</div>
 <section class="card" id="lineupCard" aria-labelledby="lineupHeading" hidden>
 <div class="card-head"><h2 id="lineupHeading">この村の配役</h2><button type="button" class="linkbtn" id="browseRoles">全役職を見る</button></div>
 <p id="plannedSeats"></p><p id="stageRules" class="subtle" hidden></p><button id="editCounts" type="button" class="primary">役職と人数を選ぶ</button>
 <div id="plannedRoles" class="planned-roles"></div>
-<div id="lobbyLineupOptions"><label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select>
+<div id="lobbyLineupOptions"><div id="capacityEditor" hidden><label for="lobbyCapacity">村の定員（村主を含む）</label><select id="lobbyCapacity"></select></div>
 <details id="lineupExamples" class="compare-lineups"><summary>人数別のおすすめ配役から選ぶ</summary>
 <label for="previewSize">何人で遊ぶ例を見る？</label><select id="previewSize"></select>
 <div id="presetComparison"></div></details></div>
 </section>
-<section class="card" id="votesCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">投票表</h2><span class="subtle">開票済みの結果</span></div><p class="subtle">開票した回から、各人の投票先を表示します。役職による票数の補正は集計時に適用されます。</p><div id="voteRounds"></div></section>
-<section class="card" id="recapCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">感想戦</h2><span class="subtle">日ごとの振り返り</span></div><p class="subtle">CO・自己申告と、実際に起きたことを日ごとに振り返れます。</p><div id="recapDays"></div></section>
+
 </div>
 
 <div class="stage-side">
 <section class="card" id="requestsCard" hidden><h2 class="section-title">入村申請</h2><p class="subtle">友達から別の連絡手段で聞いた確認番号と照合して承認してください。</p><div id="joinRequests"></div></section>
-<section class="card" id="roleCard" hidden><h2 class="section-title">あなたの役職</h2><div class="tool-row role-toggle-row"><button type="button" id="reveal" class="secondary" data-my-role aria-haspopup="dialog">役職と個人の結果を見る</button></div></section>
 <section class="card" id="moderationCard" hidden><h2 class="section-title">司会進行の設定</h2>
 <form id="moderationForm"><fieldset id="moderationFields"><legend class="sr">司会進行の設定</legend>
+<div id="moderationEditor" hidden>
 <label for="appealMode">朝は誰から話す？</label><select id="appealMode"><option value="off">全員で自由に話し始める</option><option value="first">初日の朝だけ、一人ずつ話す</option><option value="daily">毎朝、一人ずつ話す</option></select>
 <div id="appealOptions" hidden><p class="subtle">席順に発言します。話し終えたら、本人か村主が次の人に交代できます。</p>
 <label for="appealMin">一人ずつ話すのは何人で始めたとき？</label><select id="appealMin"></select>
@@ -149,17 +167,19 @@
 <label for="discussionMinutes">昼にみんなで話し合う時間</label><select id="discussionMinutes"></select>
 <label for="voteSeconds">夕方の投票時間（秒）</label><input id="voteSeconds" type="number" min="10" max="600" step="1" inputmode="numeric" required>
 <label for="nightSeconds">夜の時間（秒）　人狼の相談と役職の行動</label><input id="nightSeconds" type="number" min="10" max="600" step="1" inputmode="numeric" required>
-<p class="subtle">どちらも10〜600秒で自由に決められます。決選投票も同じ投票時間です。最初の夜（襲撃のない夜）は45秒です。</p>
+<p class="subtle">どちらも10〜600秒で自由に決められます。決選投票も同じ投票時間です。初夜の襲撃先は初日犠牲者（CPU）に固定されます。怪盗や番犬なども、ほかの役職と同じ初夜の時間内に相手を選びます。</p>
 <h3>昼を60秒延長できる回数</h3>
 <p class="subtle">日数の区切りごとに、その期間の合計回数を決めます。0回なら延長できません。</p>
 <div class="extension-grid" id="extensionFields"></div>
 <h3>投票と役職のルール</h3>
+<label class="caption-switch"><input type="checkbox" id="firstWhite">初日白出し（初夜の占い先を役職ごとの候補から自動で選ぶ）</label>
 <label class="caption-switch"><input type="checkbox" id="showVotes">開票後、誰が誰に投票したか全員に公開する</label>
 <label class="caption-switch"><input type="checkbox" id="powerTimeout">毎回選ぶ能力（占い・護衛・襲撃など）を選ばずに時間切れになると突然死する</label>
 <h3>夜に脱落者同士で使えるもの</h3>
 <label class="caption-switch"><input type="checkbox" id="afterlifeChat">文字チャット</label>
 <label class="caption-switch"><input type="checkbox" id="afterlifeVoice">ボイス通話</label>
 <p class="subtle" id="afterlifeVoiceHint" hidden>村全体のボイスをオンにすると選べます。</p>
+</div>
 <div class="moderation-preview"><h3>この設定での進み方</h3><ul id="moderationPreview" aria-live="polite"></ul></div>
 <button class="primary" id="saveModeration">司会設定を保存</button></fieldset></form></section>
 <section class="card" id="soundCard"><h2 class="section-title"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>場面の効果音と案内の声</h2>
@@ -172,10 +192,17 @@
 </section>
 <section class="card" id="toolsCard"><h2 class="section-title">配信と確認</h2>
 <div class="tool-row"><button type="button" class="secondary" id="openBroadcast" aria-describedby="captureHint">配信用画面を開く</button><button type="button" class="secondary" id="verifyPeople">端末の確認番号を見る</button></div>
-<p class="subtle" id="captureHint">配信には「配信用画面を開く」で開く別ウィンドウを指定してください。盤面だけを映す無音の画面です。夜の会話を配信に乗せたくないときは、配信ソフトでデスクトップ音声も切ってください。</p>
+<p class="subtle" id="captureHint">配信ソフトでこの別ウィンドウを選ぶと、参加者の生存状況、昼の公開チャット、CO表と村の進行が一枚に映ります。配信用画面は無音です。夜の会話を配信に乗せたくないときは、配信ソフトでデスクトップ音声も切ってください。</p>
 </section>
 </div>
 </div>
+<section class="card journal" id="historyCard" tabindex="-1" hidden>
+<div class="card-head"><h2 class="section-title">村の出来事</h2><select id="journalDay" aria-label="記録を読む日"></select></div>
+<ol id="journalEvents" class="journal-events"></ol><p id="journalEmpty" class="empty" hidden>この日の記録はまだありません。</p>
+<details id="moreLog"><summary>全日程の進行ログを見る</summary><ol id="history"></ol></details>
+</section>
+<section class="card" id="votesCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">投票表</h2><span class="subtle">開票済みの結果</span></div><p class="subtle">開票した回から、各人の投票先を表示します。役職による票数の補正は集計時に適用されます。</p><div id="voteRounds"></div></section>
+<section class="card" id="recapCard" tabindex="-1" hidden><div class="card-head"><h2 class="section-title">感想戦</h2><span class="subtle">日ごとの振り返り</span></div><p class="subtle">CO・自己申告と、実際に起きたことを日ごとに振り返れます。</p><div id="recapDays"></div></section>
 </section>
 
 <section class="pane" id="view-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
@@ -205,6 +232,7 @@
 <div class="feed" id="chatFeed" role="log" aria-label="発言の履歴" aria-live="polite"></div>
 <p id="chatEmpty" class="empty">まだ発言はありません。</p>
 <form class="compose" id="sayForm"><label class="sr" for="sayText" id="sayLabel">メッセージ</label><input id="sayText" maxlength="160" required autocomplete="off" placeholder="村のみんなにメッセージ"><button id="sendChat" class="primary">送信</button></form>
+<details id="dayChatArchive" hidden><summary>昼の村全体の発言を読む</summary><div class="feed" id="dayChatFeed"></div></details>
 </div>
 </section>
 
@@ -224,8 +252,9 @@
 <div class="co-intro">
 <p class="subtle" id="coPlain" hidden>CO表は「自分は占い師です」のように役職を名乗った人の一覧です。本当かどうかは、話を聞いて見きわめます。</p>
 <div id="claimSummary" class="chip-row" hidden></div>
-<details class="my-claim">
+<details class="my-claim" id="tableClaim">
 <summary>自分のCO・報告</summary>
+<div id="claimEditor">
 <form id="claimForm" class="co-controls">
 <label for="claimRole" id="claimLabel">あなたのCO</label>
 <select id="claimRole"></select>
@@ -234,14 +263,15 @@
 </form>
 <p class="subtle" id="coHint" role="status"></p>
 <form id="reportForm" class="co-controls" hidden>
-<label class="sr" for="reportKind">報告する種類</label>
-<select id="reportKind"><option value="seer">占い結果</option><option value="medium">霊能結果</option></select>
-<label class="sr" for="reportTarget">対象者</label>
+<label class="sr" for="reportTarget">報告する相手</label>
 <select id="reportTarget" required></select>
 <label class="sr" for="reportResult">判定</label>
 <select id="reportResult"><option value="white">白</option><option value="black">黒</option></select>
-<button class="primary">自己申告として公開</button>
+<button class="primary" id="reportSubmit" type="submit"></button>
+<button class="secondary" id="reportMedium" type="submit" value="medium" hidden>霊能結果を報告</button>
 </form>
+<p id="overviewLastReport" class="subtle" role="status" hidden></p>
+</div>
 </details>
 </div>
 <div id="coRows" class="co-role-board" aria-label="配役別の公開CO" role="group">
@@ -257,14 +287,15 @@
 <section class="card" id="reportsCard" hidden>
 <details id="reportArchive">
 <summary>
-<h2 class="section-title" id="reportsTitle">占い・霊能の結果報告</h2><span class="report-source">自己申告</span></summary>
-<ol id="reportList" class="report-list" aria-label="結果報告の履歴">
-</ol>
-<p id="reportsEmpty" class="empty" hidden>まだ結果報告はありません。</p>
+<h2 class="section-title" id="reportsTitle">公開された報告</h2><span class="report-source">自己申告</span></summary>
+<div id="reportList"></div>
 </details>
 </section>
 </section>
 </main>
+<div id="chatNoticeDock" aria-live="polite" aria-atomic="true">
+<button type="button" id="chatNotice" hidden><span class="chat-notice-meta"><span id="chatNoticeRoom"></span><b id="chatNoticeSender"></b></span><span id="chatNoticeText"></span><span class="sr">このチャットを開く</span></button>
+</div>
 </div>
 
 <p role="status" aria-live="polite" id="message" hidden></p>
@@ -273,11 +304,12 @@
 <ol class="instructions">
 <li><b>友達と集まる</b><p>一人が村全体のボイスをオンかオフにして村をつくり、招待リンクを友達に渡します。オフの村は待合室から感想戦まで文字チャットで遊びます。村主は申請者の端末の確認番号を別の連絡手段で照合して承認します。5〜20人でゲームを始められます。</p></li>
 <li><b>はじめての人と集まる</b><p>トップ画面の「村を探す」には、参加者を募集している村が並びます。村の決まりを読んで「この村に入る」を押すと、村主の承認なしで待合室に入れます。村主は、村を作る時か待合室で「参加者を募集する」を選べます。募集する村は、入る人に渡すために通話の鍵を運営のサーバーが預かります。合わない相手は「通話」で一人ずつ声を消せます。村主は、ゲームが始まる前なら席を外せます。</p></li>
-<li><b>タブで画面を切り替える</b><p>「全体」で場面・通話席・チャット・CO表をまとめて確認し、「進行」「通話」「チャット」「CO表」から各画面を開けます。場面が切り替わるときには効果音が鳴り、夕方から夜にはオオカミの遠吠えが流れます。</p></li>
+<li><b>タブで画面を切り替える</b><p>「全体」の「COする」で役職を名乗れます。投票や夜の行動も「全体」で選べます。「進行」では、処刑・夜の犠牲者・CO・自分だけの判定を日ごとに読み返せます。場面が切り替わるときには効果音が鳴り、夕方から夜にはオオカミの遠吠えが流れます。</p></li>
 <li><b>村を作って配役を組む</b><p>新しい村は全役職が0人です。「役職と人数を選ぶ」で使いたい役職にだけ人数を入れます。参加人数が決まる前に村を作り、一人で配役を途中保存できます。「人数別のおすすめ配役から選ぶ」で遊ぶ人数を選ぶと、スタンダード・妖狐の村・猫又の村など最大13通りの配役が並び、村主は「この配役にする」を押すだけでその配役にできます。</p></li>
-<li><b>対戦を配信する</b><p>配信ソフトでは「進行」の「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数、残り時間、座席、開票結果に加え、COの変更・撤回と占い・霊能の自己申告が新しい順に映ります。配信者は以前の履歴も開いて映せます。</p></li>
-<li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。「通話」で押している間だけ話すほか、「チャット」での手入力や自分の声の文字起こしでも参加できます。「CO表」には、この村の配役別に名乗った人と占い・霊能の自己申告が並びます。役職名を押すと説明を読めます。</p></li>
-<li><b>夕方は投票する</b><p>投票や役職の行動がある人は「進行」が開きます。「CO表を確認」で見返し、候補を選んで名前付きのボタンで投票してください。全員の行動がそろうと開票します。最多同票の候補は一人30秒ずつ弁明し、候補を絞って再投票します。再び決まらなければ同率の候補から抽選します。投票先を公開する村では「進行」と「CO表」で確認できます。</p></li>
+<li><b>対戦を配信する</b><p>対戦中は「全体」→「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数と残り時間、全員の生存・脱落と現在のCO、村全体へ手入力した直近5件の発言を確認できます。CO表には宣言と占い・霊能の自己申告が並びます。以前の記録と公開された投票先は、それぞれの欄で開けます。</p></li>
+<li><b>初夜は役職を確認する</b><p>人狼の襲撃先は初日犠牲者（CPU）です。占いや護衛は「全体」で選びます。占うと、すぐに本人の画面上部に結果が出ます。「初日白出し」の村では、初夜の占い先は役職ごとの候補から自動で選ばれます。</p></li>
+<li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。「通話」で押している間だけ話すほか、「チャット」での手入力や自分の声の文字起こしでも参加できます。「CO表」には、役職を名乗った人と、それぞれが村に報告した内容が並びます。役職名を押すと説明を読めます。</p></li>
+<li><b>夕方は投票する</b><p>投票や役職の行動がある人は「全体」が開きます。「CO表を確認」で見返し、候補を選んで名前付きのボタンで投票してください。全員の行動がそろうと開票します。最多同票の候補は一人30秒ずつ弁明し、候補を絞って再投票します。再び決まらなければ同率の候補から抽選します。投票先を公開する村では「進行」と「CO表」で確認できます。</p></li>
 <li><b>夜は仲間と話す</b><p>「チャット」の上で送信先を選びます。人狼の仲間、親狐とささやく背教者、ゾンビと囁くゾンビ博士は、対戦中いつでも専用の文字チャットで相談できます。恋人には相手ごとの会話が開きます。夜は制限時間（村主が変えなければ120秒）のうちに噛み先を選び、1票から襲撃が成立します。あの世チャットは夜の脱落者専用です。村主は文字とボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
 <li><b>決着後は感想戦</b><p>全員でCOや結果報告、その夜の実際の襲撃や護衛を見ながら話せます。ボイスを許可した村では全員の通話も開きます。</p></li></ol>
 <h3>配役手帳</h3><label for="guideSearch">役職を探す</label><input id="guideSearch" type="search" placeholder="役職名"><div id="guide"></div><p><a href="/speech-license.txt" target="_blank" rel="noopener">音声認識ソフトウェアのライセンス</a></p></dialog>
@@ -306,8 +338,8 @@
 <dialog id="roleGuideDialog" aria-labelledby="roleGuideTitle" aria-describedby="roleGuideSummary">
 <div class="card-head guide-heading"><div><p class="subtle" id="roleGuideKind"></p><h2 id="roleGuideTitle"></h2></div><button type="button" id="closeRoleGuide" class="secondary" autofocus>閉じる</button></div>
 <p id="roleGuideSummary"></p>
-<p id="roleStartTip" class="starter-tip" hidden>ゲームが始まりました。これがあなたの役職です。はじめは聞くだけでも大丈夫。あとで「自分の役職」からいつでも読み返せます。</p>
-<section id="privateRoleTurn" class="private-role-turn" hidden><h3>今できること</h3><p id="roleTurnText"></p><button type="button" class="linkbtn" id="roleGoStage">進行を開く →</button></section>
+<p id="roleStartTip" class="starter-tip" hidden>ゲームが始まりました。これがあなたの役職です。夜の行動は「全体」で選べます。あとで「自分の役職」からいつでも読み返せます。</p>
+<section id="privateRoleTurn" class="private-role-turn" hidden><h3>今できること</h3><p id="roleTurnText"></p><button type="button" class="linkbtn" id="roleGoAction">全体を開く →</button></section>
 <details id="privateRoleNotes" hidden><summary>自分に届いた情報</summary><ul id="roleNotes"></ul></details>
 <div id="mySubGuides"></div>
 <dl class="role-lesson" id="roleLesson"></dl>

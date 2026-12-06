@@ -1,39 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {EventEmitter,once} from 'node:events';
-import {WebSocket} from 'ws';
-import {attachVillageSessions} from '../server.mjs';
+import {once} from 'node:events';
+import {memoryVillage} from './memory-village.mjs';
 import {CHAT_VERSION, HEADER, PART, VERSION, header, newEndpoint, newIdentity, newSecret, openFrame, privateChatVersions, safetyNumber, sealFrame, signChallenge, verifyChallenge} from '../public/secure.js';
 import {join, login, request, saveLineup, sessionTests, type, waitFor} from './room-flow.mjs';
 import {recommended} from '../public/rules.js';
-
-// Use the production message handlers with two in-memory event queues per seat.
-// This fixture never creates an HTTP server, network socket, or listener.
-function memoryVillage(t) {
-  const hub = new EventEmitter();
-  hub.clients = new Set();
-  const stop = attachVillageSessions(hub);
-  t.after(() => { for (const ws of hub.clients) ws.close(); stop(); });
-  return {villages:stop.villages, village:stop.village, async open() {
-    const ws = new EventEmitter(), peer = new EventEmitter();
-    ws.send = data => setImmediate(() => peer.emit('message',Buffer.from(data),typeof data !== 'string'));
-    peer.send = data => setImmediate(() => ws.emit('message',Buffer.from(data),typeof data !== 'string'));
-    ws.ping = () => setImmediate(() => ws.emit('pong'));
-    peer.ping = () => setImmediate(() => peer.emit('pong'));
-    ws.close = peer.close = (code=1000) => {
-      if (peer.readyState !== WebSocket.OPEN) return;
-      peer.readyState = WebSocket.CLOSING;
-      setImmediate(() => { peer.emit('close',code); ws.emit('close',code); });
-      hub.clients.delete(peer);
-    };
-    peer.readyState = WebSocket.OPEN;
-    peer.bufferedAmount = 0;
-    hub.clients.add(peer);
-    const challenge = waitFor(ws,type('challenge'));
-    hub.emit('connection',peer);
-    return {ws,nonce:(await challenge).nonce};
-  }};
-}
 
 sessionTests(memoryVillage);
 
@@ -41,7 +12,7 @@ test('a daytime faction text frame reaches only the eligible endpoint through th
   const server=memoryVillage(t), secret=newSecret(), host=await login(server,'create','村主',secret), seats=[host];
   await saveLineup(host.ws,{wolf:1,fox:1,'ささやく背教者':1,'背徳者':1,citizen:1});
   for(let i=2;i<=5;i++)seats.push(await join(server,host,'席'+i,secret));
-  const started=seats.map(p=>waitFor(p.ws,m=>m.state?.phase==='day'));
+  const started=seats.map(p=>waitFor(p.ws,m=>m.state?.phase==='night'));
   host.ws.send(JSON.stringify({type:'start',turn:0}));
   const states=(await Promise.all(started)).map(m=>m.state);
   const sender=states.find(s=>s.role==='fox'), mate=states.find(s=>s.role==='ささやく背教者');
@@ -137,7 +108,7 @@ test('the relay delivers afterlife text only to the other dead seat and drops mu
   const host=await login(server,'create','村主',secret), seats=[host];
   await saveLineup(host.ws, {wolf:1,citizen:6});
   for(let i=2;i<=7;i++)seats.push(await join(server,host,'村人'+i,secret));
-  const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='day'));
+  const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='night'));
   host.ws.send(JSON.stringify({type:'start',turn:0}));
   const states=(await Promise.all(started)).map(m=>m.state);
   const wolf=states.find(s=>s.role==='wolf'), [first,second,third]=states.filter(s=>s.role!=='wolf');
@@ -150,7 +121,7 @@ test('the relay delivers afterlife text only to the other dead seat and drops mu
     await request(seats[wolf.me-1].ws,{type:'choose',turn:v.turn,target},m=>m.state?.choice===target);
     return next(v,'night');
   }
-  const firstNight=await vote(states[0],first.me);
+  const firstNight=await vote(await next(states[0],'day'),first.me);
   // 噛み先が未入力だと抽選で襲われるので、この試験で使わない席を噛んでおく。
   await request(seats[wolf.me-1].ws,{type:'power',turn:firstNight.turn,ability:'attack',ids:[third.me]},m=>m.state?.selected?.length===1);
   const day=await next(firstNight,'day'), night=await vote(day,second.me);
@@ -228,7 +199,7 @@ test('starting a match clears outstanding applications and closing the last seat
   await saveLineup(owner.ws, {wolf:1,citizen:4});
   const pending=await login(server,'join','未承認',secret,owner.code,null,'waiting');
   const refusal=waitFor(pending.ws,type('denied'));
-  const {state}=await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='day');
+  const {state}=await request(owner.ws,{type:'start',turn:0},m=>m.state?.phase==='night');
   assert.equal(state.players.length,5);
   await refusal;
   const host=await login(server,'create','別の村主',secret);
@@ -262,7 +233,7 @@ test('a host unseats a lobby seat whose tab was closed; its key expires and the 
   await request(host.ws,{type:'unseat',turn:lobby.turn,target:6},type('error'));
   const left=waitFor(host.ws,m=>m.state?.players.length===5);
   await request(back.ws,{type:'leave'},type('left'));await left;
-  const started=await request(host.ws,{type:'start',turn:lobby.turn},m=>m.state?.phase==='day');
+  const started=await request(host.ws,{type:'start',turn:lobby.turn},m=>m.state?.phase==='night');
   assert.equal(started.state.players.length,5);
 });
 
@@ -272,10 +243,14 @@ test('a mobile seat resumes with its identity, role and private results after mo
   const host=await login(server,'create','村主',secret),seats=[host];
   for(let i=2;i<=5;i++)seats.push(await join(server,host,'席'+i,secret));
   await saveLineup(host.ws,{wolf:1,seer:1,citizen:3});
-  const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='day'));
+  await request(host.ws,{type:'moderation',turn:0,appeals:'off',seconds:60,discussion:4,firstWhite:false},m=>m.state?.moderation.firstWhite===false);
+  const started=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='night'));
   host.ws.send(JSON.stringify({type:'start',turn:0}));
   const states=(await Promise.all(started)).map(m=>m.state);
-  const index=states.findIndex(s=>s.role==='seer'), saved=seats[index], before=states[index];
+  const index=states.findIndex(s=>s.role==='seer'), saved=seats[index], wolf=states.find(s=>s.role==='wolf');
+  const before=(await request(saved.ws,{type:'power',turn:states[index].turn,ability:'scan',ids:[wolf.me]},m=>m.state?.readings.length===1)).state;
+  assert.equal(before.phase,'night');assert.match(before.readings[0],/黒/);
+  assert.deepEqual((await request(seats[wolf.me-1].ws,{type:'refresh'},type('state'))).state.readings,[]);
   const close=once(saved.ws,'close');saved.ws.close();await close;
   now+=125_000;
   await new Promise(resolve=>setTimeout(resolve,350));
@@ -283,6 +258,14 @@ test('a mobile seat resumes with its identity, role and private results after mo
   const after=(await request(back.ws,{type:'refresh'},m=>m.state?.me===before.me)).state;
   assert.equal(after.role,'seer');assert(after.players[index].alive);
   assert.deepEqual(after.readings,before.readings);assert(after.readings.length);
+});
+
+test('a returning window can distinguish a fresh snapshot from queued updates', async t => {
+  const server = memoryVillage(t), owner = await login(server,'create','村主',newSecret());
+  const snapshot = await request(owner.ws,{type:'refresh',refreshId:12},m=>m.type==='state' && m.refreshId===12);
+  const ordinary = await request(owner.ws,{type:'refresh'},type('state'));
+  assert.equal(ordinary.refreshId,undefined);
+  assert.deepEqual(snapshot.state,ordinary.state);
 });
 
 // 募集している村へ入ろうとした結果を、席が取れたか断られたかにかかわらず受け取る。
@@ -335,7 +318,7 @@ test('a recruiting village is listed without its key, seats strangers without ap
   assert.equal(full.capacity,20);assert.deepEqual(requests,[]);
   // 満員・開始のあとは一覧にも入口にも出ない。
   assert.deepEqual(server.villages(),[]);assert.equal(server.village(code),null);
-  await request(host.ws,{type:'start',turn:full.turn},m=>m.state?.phase==='appeal');
+  await request(host.ws,{type:'start',turn:full.turn},m=>m.state?.phase==='night');
   assert.deepEqual(server.villages(),[]);
   assert.match((await arrive(server,'遅刻',secret,code)).response.message,/始まっています/);
 });
@@ -386,7 +369,7 @@ test('a burst after a stalled line never costs a seated player the seat',async t
   await request(host.ws,{type:'refresh'},type('state'));
   host.ws.off('message',listen);
   assert.deepEqual(replies,['state']);
-  // 操作が多すぎる時は 1013 で閉じる。画面は 1013 なら同じ席へつなぎ直す（1008 は席の記録を消して村から出てしまう）。
+  // 操作が多すぎる時は 1013 で閉じ、同じ席へつなぎ直せる。
   const closed=once(host.ws,'close');
   for(let i=0;i<45;i++)host.ws.send(JSON.stringify({type:'ping'}));
   assert.equal((await closed)[0],1013);
