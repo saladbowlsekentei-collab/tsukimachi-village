@@ -46,7 +46,7 @@ function fillReports(room,send) {
     if(!target) continue;
     const result=reading.includes('（黒）')?'black':'white';
     send(p.id,'claim',{role:p.role});
-    send(p.id,'report',{kind:p.role,target:target.id,result});
+    send(p.id,'report',{kind:p.role,target:target.id,result,resultDay:p.readings.at(-1)?.day});
     send(p.id,'say',{text:target.name+'さんは'+(result==='black'?'黒':'白')+'でした。'});
   }
 }
@@ -57,7 +57,7 @@ export function finishExamplePhase(room, send) {
   if(phase==='night') fillNight(room,send);
   if(phase==='day') fillReports(room,send);
   if(phase==='appeal' || phase==='defense') {
-    if(!room.chat.some(m=>m.day===room.day) && room.appealQueue.length)
+    if(!room.chat.some(m=>m.day===room.day && m.from!=null) && room.appealQueue.length)
       send(room.appealQueue[0],'say',{text:'おはようございます。今日は占いの結果を話します。'});
     while(room.phase===phase) send(room.host,'nextSpeaker');
     return;

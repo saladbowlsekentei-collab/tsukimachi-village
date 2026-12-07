@@ -4,14 +4,13 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.turn = options.processorOptions.turn;
     this.port.onmessage = e => {
       this.turn = e.data;
-      this.position = this.phase = this.sum = this.count = this.energy = 0;
+      this.position = this.phase = this.sum = this.count = 0;
     };
     this.block = new Int16Array(640);
     this.position = 0;
     this.phase = 0;
     this.sum = 0;
     this.count = 0;
-    this.energy = 0;
   }
   process(inputs) {
     for (const sample of inputs[0][0] || []) {
@@ -23,11 +22,11 @@ class VoiceCapture extends AudioWorkletProcessor {
       const value = Math.max(-1, Math.min(1, this.sum / this.count));
       this.sum = 0; this.count = 0;
       this.block[this.position++] = Math.round(value * 32767);
-      this.energy += value * value;
       if (this.position === this.block.length) {
-        this.port.postMessage({turn:this.turn, time:currentTime, samples:this.block, voiced:this.energy / 640 > 0.000004}, [this.block.buffer]);
+        const voiced = this.block.some(sample => sample !== 0);
+        this.port.postMessage({turn:this.turn, time:currentTime, samples:this.block, voiced}, [this.block.buffer]);
         this.block = new Int16Array(640);
-        this.position = 0; this.energy = 0;
+        this.position = 0;
       }
     }
     return true;

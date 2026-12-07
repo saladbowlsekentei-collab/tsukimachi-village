@@ -43,7 +43,7 @@ export async function join(server,owner,name,secret) {
 }
 
 export function sessionTests(local) {
-  test('admission needs a secret, recovery needs the original signing key, and orphan seats expire on rematch',async t=>{
+  test('admission and recovery verify the original credentials and a rematch keeps disconnected seats',async t=>{
     const server=await local(t), secret=newSecret();
     const owner=await login(server,'create','村主',secret), code=owner.code;
     await login(server,'join','番号だけ',newSecret(),code,null,'error');
@@ -67,8 +67,13 @@ export function sessionTests(local) {
     const gone=once(absent.ws,'close');absent.ws.close();await gone;
     for (const p of [back,three,four]) await request(p.ws,{type:'leave'},type('left'));
     const reset=await request(owner.ws,{type:'again',turn:started.turn+1},m=>m.state?.turn>started.turn+1);
-    assert.deepEqual(reset.state.players.map(p=>p.name),['村主']);
-    await login(server,'resume','離席者',secret,code,absent,'expired');
+    assert.deepEqual(reset.state.players.map(p=>[p.name,p.connected]),[['村主',true],['離席者',false]]);
+    const returned=await login(server,'resume','離席者',secret,code,absent);
+    const lobby=(await request(returned.ws,{type:'refresh'},type('state'))).state;
+    assert.equal(returned.token,absent.token);
+    assert.equal(lobby.me,3);
+    assert.equal(lobby.role,null);
+    await login(server,'resume','旅人',secret,code,back,'expired');
   });
   test('twenty seats receive only ciphertext for their own endpoint, then vote and switch to wolf-only audio',async t=>{
     const server=await local(t),secret=newSecret();

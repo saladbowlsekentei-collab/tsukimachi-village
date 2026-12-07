@@ -1,4 +1,5 @@
 import {drawBoard, remainingTime} from './board.js';
+import {resetDeclarations} from './declarations.js';
 
 const board = document.getElementById('broadcastBoard');
 const waiting = document.getElementById('broadcastWaiting');
@@ -8,6 +9,7 @@ if (/^[0-9a-f-]{36}$/.test(id) && 'BroadcastChannel' in window) {
   const channel = new BroadcastChannel('tsukimachi-board-' + id);
   let lastUpdate = 0, lastSnapshot = '';
   function clearBoard() {
+    resetDeclarations(board);
     lastSnapshot = ''; deadline = 0;
     board.hidden = true; waiting.hidden = false;
     board.replaceChildren();

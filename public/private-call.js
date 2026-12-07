@@ -1,4 +1,5 @@
 import { HEADER, PART, PCM_BYTES, VERSION, CHAT_VERSION, privateChatVersions, frameMedia, header, sealFrame, openFrame } from './secure.js';
+import { isChatUuid } from './rules.js';
 
 export function privateRooms(state) {
   if (!state || ['ended','lobby'].includes(state.phase)) return [];
@@ -44,10 +45,30 @@ export function audienceChanged(previous, next) {
     return peer?.identity !== p.peer.identity || peer?.voice !== p.peer.voice;
   });
 }
+
+// Each frame holds 40 ms of speech. Let Web Crypto work on adjacent frames
+// together, but hand the results to the socket or speaker in capture order.
+class VoiceFrameQueue {
+  pending = 0;
+  tail = Promise.resolve();
+
+  async run(transform) {
+    if (this.pending >= 6) return null;
+    const expires = performance.now() + 250;
+    this.pending++;
+    // Even a failed transform must wait its turn so later frames cannot pass it.
+    const ready = Promise.allSettled([this.tail, transform()]);
+    this.tail = ready.then(() => { this.pending--; });
+    const [, result] = await ready;
+    if (result.status === 'rejected') throw result.reason;
+    return performance.now() < expires ? result.value : null;
+  }
+}
+
 export class PrivateCall {
   constructor(endpoint,onError,pins=new Map()) {
     this.endpoint=endpoint; this.onError=onError;
-    this.peers=new Map(); this.pins=pins; this.seq=0; this.sending=false;
+    this.peers=new Map(); this.pins=pins; this.seq=0; this.voiceOut=new VoiceFrameQueue();
     this.chatSeq=0; this.chatOut=Promise.resolve(); this.chatIn=Promise.resolve();
   }
   update(state) {
@@ -63,7 +84,7 @@ export class PrivateCall {
       present.add(p.id);
       const previous=this.peers.get(p.id), descriptor=JSON.stringify([p.name,p.peer]);
       if (previous?.descriptor===descriptor) continue;
-      const entry={descriptor,keys:null,seq:0,chatSeq:0};
+      const entry={descriptor,keys:null,seq:0,chatSeq:0,voiceIn:new VoiceFrameQueue()};
       this.peers.set(p.id,entry);
       const pin=this.pins.get(p.id);
       if (pin && pin!==p.peer.identity) {
@@ -87,26 +108,24 @@ export class PrivateCall {
     if (!recipients.length) return false;
     const entries=recipients.map(p=>this.peers.get(p.id));
     if(version!==VERSION && state.players.some(p=>audible(state,this.me,p,version,roomId) && !this.peers.get(p.id)?.keys))return false;
-    const bytes=await sealFrame(header(turn,++this[counter],version),state.me,recipients.map((p,i)=>[p.id,entries[i].keys.send]),pcm);
-    if (this.state?.turn!==turn || route(this.state,version,roomId)!==route(state,version,roomId) || !recipients.every((p,i)=>this.peers.get(p.id)===entries[i] && audible(this.state,this.me,this.state.players.find(o=>o.id===p.id),version,roomId))) return false;
+    const seal=()=>sealFrame(header(turn,++this[counter],version),state.me,recipients.map((p,i)=>[p.id,entries[i].keys.send]),pcm);
+    const bytes=version===VERSION ? await this.voiceOut.run(seal) : await seal();
+    if (!bytes || this.state?.turn!==turn || route(this.state,version,roomId)!==route(state,version,roomId) || !recipients.every((p,i)=>this.peers.get(p.id)===entries[i] && audible(this.state,this.me,this.state.players.find(o=>o.id===p.id),version,roomId))) return false;
     return write(bytes)!==false;
   }
   hasChatListeners(version=CHAT_VERSION,roomId=frameMedia[version]){
     return !!this.state?.players.some(p=>audible(this.state,this.me,p,version,roomId));
   }
   async transmit(samples,turn,write) {
-    if(this.sending)return;
-    this.sending=true;
-    try {
-      const pcm=new DataView(new ArrayBuffer(samples.length*2));
-      for(let i=0;i<samples.length;i++)pcm.setInt16(i*2,samples[i],true);
-      await this.transmitPayload(pcm,turn,VERSION,write);
-    } finally {this.sending=false;}
+    const pcm=new DataView(new ArrayBuffer(samples.length*2));
+    for(let i=0;i<samples.length;i++)pcm.setInt16(i*2,samples[i],true);
+    await this.transmitPayload(pcm,turn,VERSION,write);
   }
-  sendChat(kind,text,valid,write,version=CHAT_VERSION,roomId=frameMedia[version]){
+  sendChat(kind,text,valid,write,version=CHAT_VERSION,roomId=frameMedia[version],ref){
     const state=this.state;
     const ch=route(state,version,roomId);
-    const bytes=new TextEncoder().encode(JSON.stringify([ch,kind,text]));
+    if(ref && !validReference(ref))return Promise.resolve(false);
+    const bytes=new TextEncoder().encode(JSON.stringify(ref?[ch,kind,text,ref]:[ch,kind,text]));
     if(!ch || (kind==='caption' && (version!==CHAT_VERSION || state.channel!==ch)) || bytes.length>PCM_BYTES-2 || !validMessage(kind,text))return Promise.resolve(false);
     const padded=new Uint8Array(PCM_BYTES);
     new DataView(padded.buffer).setUint16(0,bytes.length);padded.set(bytes,2);
@@ -129,7 +148,9 @@ export class PrivateCall {
     let roomId;
     if (!entry?.keys || seq<=entry[counter] || !audible(state,state.players.find(p=>p.id===from),this.me,version,roomId)) return;
     let pcm;
-    try { pcm=await openFrame(bytes,state.me,entry.keys.receive); } catch { return; }
+    const open=()=>openFrame(bytes,state.me,entry.keys.receive);
+    try { pcm=chat ? await open() : await entry.voiceIn.run(open); } catch { return; }
+    if (!pcm) return;
     let payload;
     if(chat){
       try {
@@ -143,11 +164,12 @@ export class PrivateCall {
     entry[counter]=seq;
     if(!chat){play(from,new DataView(pcm));return;}
     try {
-      const [channel,kind,text]=payload;
+      const [channel,kind,text,ref]=payload;
       const expected=dedicated?roomId:['opening','night'].includes(state.phase)?route(state,CHAT_VERSION):'village';
       const sender=state.players.find(p=>p.id===from);
       if(channel===expected && validMessage(kind,text) && (kind!=='caption'||!dedicated && audible(state,sender,this.me))){
-        onChat?.(from,dedicated?roomId:kind,text);
+        if(ref===undefined)onChat?.(from,dedicated?roomId:kind,text);
+        else if(validReference(ref))onChat?.(from,dedicated?roomId:kind,text,{id:ref.id,replyTo:ref.replyTo});
       }
     } catch { /* Ignore malformed text from a peer. */ }
   }
@@ -155,4 +177,7 @@ export class PrivateCall {
 }
 function validMessage(kind,text){
   return ['caption','typed'].includes(kind) && typeof text==='string' && text.length<=240 && !!text.trim() && !/[\p{Cc}\p{Cf}]/u.test(text);
+}
+function validReference(ref){
+  return ref && isChatUuid(ref.id) && (ref.replyTo==null || isChatUuid(ref.replyTo) || Number.isSafeInteger(ref.replyTo) && ref.replyTo>0);
 }

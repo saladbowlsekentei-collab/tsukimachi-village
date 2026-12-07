@@ -1,25 +1,40 @@
-import {announce, giveReading, byId, change, devotedTo, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
+import {announce, announceRole, giveReading, byId, change, devotedTo, enabled, fox, has, inheritRole, live, mediumLine, nameOf, note, parentFox, pick, remember, resolvingNight, suppressed, team, tell, wolf, zombie} from './role-world.mjs';
+
+// 席と配信に出す大まかな死因。役職を特定できる詳細や仮死は公開しない。
+export const publicLossKinds = new Map([
+  ['処刑','execution'], ['人狼の襲撃','bite'],
+  ['後追い','self'], ['命がけ','self'], ['誓約','self'],
+  ['道連れ','collateral'], ['巻き添え','collateral'],
+  ['突然死','sudden'], ['退出','left'], ['退去','departed'],
+]);
 
 const compulsory=new Set(['後追い','突然死','退出','逃亡せず']);
 export function expireUnused(r,players) {
-  for(const p of players)if(die(r,p,'突然死'))announce(r,p.name+' が時間切れで脱落しました。',r.day,null,'timeout');
+  for(const p of players)die(r,p,'突然死');
 }
-export function die(r,p,cause,forced=false) {
+export function die(r,p,cause,forced=false,onShield) {
   if(!p?.alive)return false;
   const inevitable=compulsory.has(cause);
   if(!forced && !inevitable) {
     if(p.role==='人狼王' && live(r).some(o=>o.role!=='人狼王' && wolf(o)))return false;
     const lover=devotedTo(live(r),p);
     if(lover && !['処刑','投票の衝撃','遅延した襲撃'].includes(cause)){die(r,lover,'身代わり',true);return false;}
-    if(enabled(r,p) && (p.fx.shrineThrough>r.day || p.fx.shrineThrough===r.day && r.phase!=='night'))return false;
-    if(p.fx.holy && !r.elderLost && !(r.phase==='night' && r.curseDay===r.day)){delete p.fx.holy;return false;}
+    if(enabled(r,p) && (p.fx.shrineThrough>r.day || p.fx.shrineThrough===r.day && !resolvingNight(r))){onShield?.();return false;}
+    if(p.fx.holy && !r.elderLost && !(resolvingNight(r) && r.curseDay===r.day)){delete p.fx.holy;onShield?.();return false;}
   }
-  p.alive=false;p.fx.cause=cause;p.fx.deathDay=r.day;p.fx.deathPhase=r.phase;delete p.fx.ironDue;
+  p.alive=false;p.fx.cause=cause;p.fx.deathDay=r.day;p.fx.deathPhase=resolvingNight(r)?'night':r.phase;delete p.fx.ironDue;
+  if(cause==='突然死')announce(r,p.name+' が時間切れで脱落しました。',r.day,null,'timeout');
+  else if(!resolvingNight(r) && cause!=='処刑' && cause!=='退出'){
+    // Only name a cause that is already shown on the public seat. Keep the actor and hidden ability private.
+    const stamp=publicLossKinds.get(cause);
+    const line=stamp==='collateral'?' が道連れで脱落しました。':stamp==='self'?' が自死しました。':' が脱落しました。';
+    announce(r,p.name+line,r.day,null,'secondaryLoss');
+  }
   remember(r,p.name+' が脱落（'+cause+'）');
   r.deaths.push({p,cause,active:enabled(r,p),passive:!suppressed(r,p)});
   return true;
 }
-export function settle(r,nightWolves) {
+export function settle(r,nightWolves,attackedHunters) {
   while(r.deaths.length) {
     const batch=r.deaths.splice(0), wolfLost=batch.some(d=>wolf(d.p)&&d.cause!=='仮死');
     const retaliations=[];
@@ -41,15 +56,18 @@ export function settle(r,nightWolves) {
         const pool=bitten && nightWolves?nightWolves:live(r).filter(o=>p.role==='黒猫'?!wolf(o):bitten?wolf(o):true);
         retaliations.push(pick(pool));
       }
-      if(active && p.role==='迷惑な狩人' && attacked)retaliations.push(byId(r,p.fx.guarded));
+      if(active && p.role==='迷惑な狩人' && (attacked || cause==='夜の反撃' && attackedHunters?.has(p.id)))retaliations.push(byId(r,p.fx.guarded));
       if(active && p.role==='わら人形' && (first||attacked))r.pending.push({actor:p.id,type:'revenge'});
       if(has(p,'悪魔') && !p.fx.awake && !p.left){
-        p.fx.awake=true;note(r,'悪魔が覚醒しました。');r.pending.push({actor:p.id,type:'minion'});
+        p.fx.awake=true;announceRole(r,'悪魔が覚醒しました。');r.pending.push({actor:p.id,type:'minion'});
       }
-      if(p.role==='呪狼' && first){r.curseDay=r.day;note(r,'呪狼の呪いが今夜の村を覆います。');}
+      if(p.role==='呪狼' && first){r.curseDay=r.day;announceRole(r,'呪狼の呪いが今夜の村を覆います。');}
       if(p.role==='病人' && passive && bitten)r.sickNight=r.day+1;
       if(p.role==='長老' && passive){r.elderLost=true;for(const o of r.players){delete o.fx.holy;delete o.fx.shrineThrough;}}
-      if(p.role==='墓場の司祭' && active && r.phase==='night' && !p.left)p.fx.graveVote=true;
+      if(p.role==='墓場の司祭' && active && resolvingNight(r) && !p.left){
+        p.fx.graveVote=true;
+        tell(p,'これからの投票では、墓場から生存者に投票できます。');
+      }
       if(p.role==='ギャンブル狼' && !live(r).some(o=>o.role==='ギャンブル狼'))r.banked=0;
       for(const spirit of live(r).filter(o=>o.role==='生霊' && o.fx.spirit===p.id && enabled(r,o))){
         inheritRole(r,spirit,p);
@@ -113,7 +131,7 @@ export function winners(r,side) {
       case 'てるてる坊主':win=f.cause==='処刑';break;
       case 'ぶた男':win=f.cause==='人狼の襲撃';break;
       case 'コウモリ男':win=p.alive;break;
-      case '復讐者':win=p.alive && !!f.enemy && !byId(r,f.enemy)?.alive;break;
+      case '復讐者':{const enemy=byId(r,f.enemy);win=p.alive && !!enemy && !enemy.alive && !enemy.fx.departed;break;}
       case '天邪鬼':win=!['市民陣営','全滅'].includes(side);break;
       case 'ねずみ娘':win=['妖狐','ゾンビ陣営','悪魔陣営','恋人陣営'].includes(side);break;
       case '激愛女':win=p.alive && byId(r,f.love)?.alive;break;
@@ -128,7 +146,7 @@ export function winners(r,side) {
 export function execute(r,p,redirected=false) {
   if(!p)return;
   if(!redirected && p.role==='貴族の息子' && !p.fx.used.proxy && enabled(r,p)){
-    p.fx.used.proxy=true;p=pick(live(r).filter(o=>o!==p))||p;note(r,'処刑される人が交代しました。');
+    p.fx.used.proxy=true;p=pick(live(r).filter(o=>o!==p))||p;announceRole(r,'処刑される人が交代しました。');
   }
   const died=die(r,p,'処刑');
   if(died)r.executed=p.id;

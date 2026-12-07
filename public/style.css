@@ -32,8 +32,8 @@ ul,ol{list-style:none;padding:0}
 /* Shared button styles matching the mockup */
 .linkbtn,.primary,.secondary,.ghost{display:inline-flex;align-items:center;justify-content:center;gap:.35rem;border:1px solid var(--line);border-radius:.45rem;min-height:42px;padding:.42rem .85rem;font-weight:650;font-size:.9rem;text-decoration:none}
 .linkbtn .icon{width:.95rem;height:.95rem}
-.primary{background:var(--pine);color:#fff;border-color:var(--pine)}
-.secondary{background:var(--paper)}
+.primary{background:linear-gradient(115deg,#314e60,#1e3143);color:#fffaf0;border-color:#223747;border-radius:.68rem;box-shadow:inset 0 1px 0 #ffffff20,0 2px 4px #1d35421a}
+.secondary{background:var(--paper);border-radius:.65rem}
 .ghost{background:transparent;border-color:var(--line)}
 .linkbtn:hover:enabled,.secondary:hover:enabled,.ghost:hover:enabled{border-color:#658571}
 .primary:hover:enabled{background:#235340}
@@ -67,13 +67,16 @@ ul,ol{list-style:none;padding:0}
 .entry .primary{width:100%;margin-top:1.25rem;min-height:48px}
 .facts{border-top:1px solid var(--line);margin-top:1.5rem;padding-top:1rem;display:flex;gap:.6rem 1.2rem;flex-wrap:wrap;color:var(--muted);font-size:.9rem}
 #waiting p{margin:.55rem 0}
+.waiting-number{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .9rem;margin:.8rem 0}
 #waitingNumber,#joinRequests p{font-family:"IBM Plex Mono",Consolas,monospace;overflow-wrap:anywhere}
 
 /* Room app shell — directly matched to 月待ち村の画面見本.html */
-.shell{display:grid;grid-template-columns:clamp(11.5rem,16vw,15.5rem) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100vh;height:100dvh;overflow:hidden}
-.rail{grid-column:1;grid-row:1/3}
-#workspace{grid-column:2;grid-row:1}
-#chatNoticeDock{grid-column:2;grid-row:2;display:flex;min-width:0;background:var(--cream);overflow:hidden}
+.shell{display:grid;grid-template-columns:clamp(11.5rem,16vw,15.5rem) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh;overflow:hidden}
+.rail{grid-column:1;grid-row:1/4}
+.shell>.role-banner{grid-column:2;grid-row:1}
+#workspace{grid-column:2;grid-row:2}
+#roomFooter{grid-column:2;grid-row:3;min-width:0}
+#chatNoticeDock{display:flex;min-width:0;background:var(--cream);overflow:hidden}
 #chatNotice{
   --ink-notice:#245447;--paper-notice:#eaf4ed;--slide-x:.5rem;--slide-y:0;
   display:grid;gap:.12rem;min-width:0;max-width:min(23rem,85%);min-height:44px;
@@ -127,18 +130,30 @@ ul,ol{list-style:none;padding:0}
 /* Workspace and panes */
 #workspace{min-width:0;min-height:0;overflow:auto;scrollbar-gutter:stable;display:flex;flex-direction:column}
 .speaker-strip{position:sticky;top:0;z-index:3;flex:none;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem clamp(1rem,3vw,3.8rem);color:#fffbea;background:#244c40;border-bottom:3px solid #c8b976}
-.speaker-strip.my-turn{background:#f7e6a9;color:#263b31;border-color:#997a30}
-.loss-notice{position:sticky;top:0;z-index:2;flex:none;max-height:24dvh;overflow:auto;margin:0;padding:.55rem clamp(1rem,3vw,3.8rem);color:#fffbef;background:#702f35;border-left:5px solid #ebac77;overflow-wrap:anywhere}
-.loss-notice .news-row{display:grid;gap:.12rem}
-.loss-notice .news-day{font-size:.8rem;font-weight:650;color:#ffe0bd}
-.loss-notice strong{font-size:clamp(1.15rem,2.2vw,1.55rem);line-height:1.4}
-#speakerStrip:not([hidden]) + .loss-notice{position:static}
-@media(max-height:520px){.loss-notice{position:static}}
+.speaker-strip.my-turn{color:#28394a;background:linear-gradient(102deg,#f1e8d4,#faf8f1 76%);border-color:#c9b483;border-bottom-width:1px}
+.my-turn #speakerLabel{display:inline-flex;align-items:center;gap:.45rem;color:#65522b}
+.my-turn #speakerLabel::before{content:"";width:.46rem;height:.46rem;border-radius:50%;background:#9c7433}
+.my-turn #speakerName{font-family:var(--serif)}
+.my-turn #speakerNext,#speakerAudience{color:#52616a}
 .speaker-announcement{min-width:0;display:flex;gap:.15rem .9rem;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere}
 #speakerLabel,.speaker-clock small{font-size:.84rem;font-weight:700}
 #speakerName{font-size:clamp(1.2rem,2.7vw,1.9rem);line-height:1.3}
 #speakerNext{font-size:.95rem}
 .speaker-clock{flex:none;display:grid;justify-items:end;font-variant-numeric:tabular-nums}
+.speaker-strip:has(#speakerActions:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.35rem .75rem}
+.my-turn .speaker-announcement{grid-column:1/3}
+.my-turn .speaker-clock{grid-area:1/3}
+.speaker-actions{grid-column:1/3;display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .6rem}
+#speakerAudience{font-size:.85rem;font-weight:700}
+.speaker-actions button,#finishMySpeech{min-height:44px}
+@media(max-width:680px){
+  .speaker-strip:has(#speakerActions:not([hidden])){grid-template-columns:minmax(0,1fr) auto auto;gap:.25rem .5rem;padding:.5rem .75rem}
+  .speaker-actions{display:contents}
+  #speakerAudience{grid-area:2/1/3/4}
+  #speakerMic{grid-area:3/1/4/3}
+  #speakerMic button{width:100%;font-size:.85rem}
+  .my-turn:has(#speakerActions:not([hidden])) #finishMySpeech{grid-area:3/3}
+}
 .pane{padding:clamp(1.1rem,2.5vw,2.5rem) clamp(1rem,3vw,3.8rem) 1.7rem;flex:1 0 auto;display:flex;flex-direction:column;gap:1.1rem}
 .pane-head,.card-head,.line,.tool-row{display:flex;justify-content:space-between;align-items:center;gap:.7rem}
 .pane-head{min-height:3.25rem}
@@ -313,8 +328,6 @@ ul,ol{list-style:none;padding:0}
 .voice-seat b{font-size:.92rem;overflow-wrap:anywhere;line-height:1.3}
 .voice-seat small{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere;line-height:1.3}
 .voice-footer{display:flex;align-items:center;gap:.9rem;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:1rem}
-.voice-footer #mic{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;min-height:48px}
-.voice-footer #mic[aria-pressed=true]{background:#46774b;border-color:#46774b}
 .voice-captions{margin-top:.4rem}
 
 /* Chat pane */
@@ -341,17 +354,9 @@ ul,ol{list-style:none;padding:0}
 .co-filters{display:flex;gap:.75rem;flex-wrap:wrap}
 .co-filters label{display:grid;gap:.2rem;font-weight:650;font-size:.85rem}
 .co-filters select{min-height:44px;background:var(--paper);border:1px solid #b8c7b7;border-radius:.45rem;padding:.35rem .6rem;font:inherit}
-.my-claim{border-block:1px solid var(--line)}
-.my-claim summary,#historyCard summary,.chat-audience summary{cursor:pointer;padding:.65rem .1rem;min-height:44px;color:var(--pine);font-weight:650}
-.my-claim .co-controls{border:0;margin:0;padding:.45rem 0}
-.my-claim #reportForm{border-top:1px solid var(--line);margin-top:.6rem}
-.my-claim #coHint{padding-bottom:.5rem}
+#historyCard summary,.chat-audience summary{cursor:pointer;padding:.65rem .1rem;min-height:44px;color:var(--pine);font-weight:650}
 .co-role{display:inline-block;background:var(--sage);color:var(--pine);border-radius:.35rem;padding:.1rem .5rem;font-weight:700}
 .mobile-vote-label{display:none}
-.chat-picker{display:flex;flex-wrap:wrap;gap:.4rem}
-.chat-picker button{min-height:44px;overflow-wrap:anywhere}
-.chat-picker button[aria-pressed=true]{background:var(--pine);color:white;border-color:var(--pine)}
-.chat-picker small{background:#f8e6ad;color:#493c20;border-radius:.3rem;padding:0 .25rem}
 .chat-audience{color:var(--muted);font-size:.9rem}
 .chat-audience p{max-height:5rem;overflow:auto;overflow-wrap:anywhere}
 .report-list{display:grid;gap:.45rem}
@@ -571,9 +576,10 @@ dialog dd{margin:0}
   .speaker-announcement{display:block}
   #speakerName{margin-left:.45rem}
   #speakerNext{display:block}
-  .shell{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto auto}
-  .rail{grid-row:3;padding:0 0 env(safe-area-inset-bottom);z-index:2}
-  #chatNoticeDock{grid-column:1}
+  .shell{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) auto auto}
+  .shell>.role-banner{grid-column:1}
+  .rail{grid-row:4;padding:0 0 env(safe-area-inset-bottom);z-index:2}
+  #roomFooter{grid-column:1}
   .brand,.rail-footer{display:none}
   .rail nav{grid-template-columns:repeat(5,minmax(0,1fr));gap:0;padding:.2rem}
   .tab{display:grid;justify-items:center;align-content:center;gap:.05rem;padding:.25rem .1rem;font-size:.72rem;min-height:48px}
@@ -655,15 +661,13 @@ dialog dd{margin:0}
   .chat-pane{overflow:visible}
   .chat-surface{min-height:12rem}
   .chat-surface .compose input{font-size:1rem}
-  .chat-picker{flex-wrap:nowrap;overflow-x:auto;padding:.18rem;flex-shrink:0}
-  .chat-picker button{flex:none;max-width:100%}
 }
 
 /* Moon, ink, and warm paper */
 :root{
   --rail:#182539;--pine:#233a52;--cream:#f4f2ed;--paper:#fffefb;--ink:#202c3a;
   --muted:#56616d;--line:#d9d8d2;--sage:#e4e9ec;--gold:#e9c58b;
-  --sans:"Inter","Yu Gothic UI","Hiragino Kaku Gothic ProN","Meiryo",sans-serif;
+  --sans:"Inter","Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",Meiryo,sans-serif;
   --serif:"Hedvig Letters Serif","Yu Mincho","Hiragino Mincho ProN","Noto Serif CJK JP",serif;
   font-family:var(--sans);font-weight:450;line-height:1.5
 }
@@ -673,12 +677,6 @@ dialog dd{margin:0}
 .tab{color:#dbe1e6;border-radius:.6rem}
 .tab[aria-selected=true]{background:#38495a;color:#ffdfa7}
 .rail .mark,.mobile-brand .mark{border:1px solid #d6b985;color:#f4d395}
-.my-role{display:flex;flex:none;align-items:center;justify-content:space-between;gap:.4rem;min-height:44px;margin-bottom:.7rem;padding:.55rem .7rem;border:1px solid #c5a36b;border-radius:.55rem;background:#283747;color:#ffdda4;text-align:left}
-.my-role:hover{background:#34475a}
-.my-role-text{display:grid;min-width:0;gap:.12rem;font-size:.8rem;color:#efe5d1;overflow-wrap:anywhere}
-.my-role-text strong{color:#ffdda4;font:700 1.25rem/1.35 var(--serif)}
-.my-role-text small{font-size:.78rem}
-.my-role .icon{width:.95rem;height:.95rem}
 @media(min-width:681px){.rail{overflow-y:auto}}
 #workspace{background:var(--cream);scrollbar-gutter:auto}
 .scene-mast{position:relative;flex:none;isolation:isolate;overflow:hidden;color:#fffcf1;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.8rem clamp(1.2rem,3.7vw,3.8rem);min-height:10.5rem;background:#273548}
@@ -692,14 +690,14 @@ dialog dd{margin:0}
 .mast-timer{display:grid;justify-items:end;align-content:center;color:#fff7e3;border:1px solid #fff1c85c;background:#17283bdb;padding:.5rem .8rem;border-radius:.48rem;line-height:1.25}
 .mast-timer small{font-size:.68rem;letter-spacing:.1em}
 .mast-timer strong{font:600 1.65rem/1.1 "IBM Plex Mono",Consolas,monospace;font-variant-numeric:tabular-nums;letter-spacing:.025em;margin-top:.14rem}
-.loss-notice{background:#742d3d;color:#fffdf4;border:0;border-bottom:2px solid #ca8e7d;padding:.75rem clamp(1.2rem,3.7vw,3.8rem);box-shadow:0 2px 3px #4b29331a}
 .loss-row .icon{grid-area:symbol;width:1.35rem;height:1.35rem}
-.loss-notice .news-row,.village-news .loss-row{grid-template-areas:'symbol day' 'symbol text';grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
-.loss-notice .news-day,.village-news .loss-row small{grid-area:day}
-.loss-notice .news-text,.village-news .loss-row strong{grid-area:text}
-.loss-notice .loss-row .icon{box-sizing:content-box;padding:.48rem;border:1px solid #ffffff55;background:#ffffff0b;border-radius:50%;color:#ffddae}
-.loss-notice .news-day{font-size:.73rem;letter-spacing:.07em;color:#ffe2c9}
-.loss-notice strong{font-size:clamp(1.16rem,2.1vw,1.55rem);line-height:1.4;letter-spacing:.018em}
+.village-news .loss-row{grid-template-areas:'symbol day' 'symbol text';grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
+.village-news .loss-row small{grid-area:day}
+.village-news .loss-row strong{grid-area:text}
+.morning-notice{flex:none;padding:.55rem clamp(1rem,3vw,3.8rem);background:#fbf2df;color:#533d20;border-bottom:1px solid #d7be90;overflow-wrap:anywhere}
+.morning-notice h2{display:flex;align-items:center;gap:.4rem;font-size:.82rem}
+.morning-notice h2 .icon{width:1.1rem;height:1.1rem}
+.morning-notice ul{margin:.18rem 0 0;padding:0;list-style:none;font-weight:650}
 .pane{padding:1.2rem clamp(1.1rem,3.7vw,3.8rem) 2rem;gap:1rem;width:100%;max-width:88rem;align-self:center}
 .card{border:1px solid #dedcd5;box-shadow:0 2px 4px #172c3b06;border-radius:.85rem;padding:clamp(1rem,1.7vw,1.45rem)}
 .card h2,.section-title,.card-head h2{font:700 clamp(1.06rem,1.55vw,1.3rem)/1.45 var(--serif);letter-spacing:.035em}
@@ -716,14 +714,8 @@ dialog dd{margin:0}
 .counter{font:600 .8rem/1.35 "IBM Plex Mono",Consolas,monospace;min-width:1.55em;border-radius:.3rem;padding:.06rem .2rem;background:#d9dbd8;color:#424e59}
 [aria-pressed=true]>.counter{background:#3e4c5d;color:#ffe1b0}
 .co-intro{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.2rem .5rem}
-.co-intro:has(details[open]){display:grid}
 #claimSummary{gap:.32rem;margin:0;align-items:center}
 #claimSummary .chip{display:inline-block;line-height:1.4;padding:.13rem .46rem;font:650 .77rem/1.45 var(--sans);color:#33485c;background:#e9eff1;border:1px solid #d7e0e2;border-radius:.28rem}
-.my-claim{margin-left:auto;border:0}.my-claim[open]{width:100%}
-.my-claim summary{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;color:var(--pine);font-size:.83rem;list-style:none;min-height:44px}
-.my-claim summary:before{content:'＋';font:600 1rem var(--sans)}.my-claim[open] summary:before{content:'−'}
-.my-claim summary::-webkit-details-marker{display:none}
-.my-claim[open]{padding:.2rem .6rem .35rem;border:1px solid var(--line);border-radius:.5rem;background:#f6f6f2}
 .record-person{display:flex;align-items:center;gap:.65rem;min-width:0}
 .record-name{display:flex;align-items:center;gap:.2rem .35rem;flex-wrap:wrap;line-height:1.3}
 .record-name b{font-size:1rem;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
@@ -747,10 +739,6 @@ dialog dd{margin:0}
 .village-news .loss-row{background:#f7e9e7;border-color:#8f3c4b;color:#742d3d}
 #historyCard summary{color:var(--pine)}
 #personalCard{border-left-color:#726383}#openPrivateChat{margin-top:.55rem;color:#514362;border-color:#cfc4d8}
-.chat-picker{margin:0;gap:.35rem;padding:.2rem;border-radius:.65rem;background:#e9e8e3;width:max-content;max-width:100%}
-.chat-picker button{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border:0;background:transparent;font-weight:700;border-radius:.5rem;padding:.5rem .8rem}
-.chat-picker button[data-room]:not([data-room=main])[aria-pressed=true]{background:#514262;color:#fff}.chat-picker .icon{width:1rem;height:1rem}
-.chat-picker button small{font-size:.64rem;padding:.14rem .35rem}
 #privateChatCard{border-left:1px solid #d6cedb;border-top:3px solid #746286}
 #privateHeading{display:flex;align-items:center;gap:.45rem;color:#4f405e}
 .chat-audience summary{font-size:.81rem;color:#564866}
@@ -761,7 +749,6 @@ dialog dd{margin:0}
 .chat-surface .mine{flex-direction:row-reverse}.chat-surface .mine .msg-body{justify-items:end}
 .chat-surface .mine p{border-radius:.75rem 0 .75rem .75rem;background:#e5ebee;border-color:#d2dce2}
 #privateFeed .mine p{background:#eee8f1;border-color:#e0d5e5}
-#sendPrivate{background:#574769;border-color:#574769}
 .compose{margin-top:auto}.compose button{white-space:nowrap}
 #view-chat{flex:1 0 auto;overflow:visible}
 .chat-surface{min-height:19rem}.chat-surface .feed{max-height:48dvh;min-height:5rem;overflow-y:auto}
@@ -770,7 +757,7 @@ dialog dd{margin:0}
 #voiceControls .caption-switch{margin:0}.voice-captions{margin:0}
 #message{background:var(--rail)}
 @media(min-width:1050px){
-  #view-co{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(16rem,1fr);align-content:start;align-items:start}
+  #view-co{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;align-items:start}
   #view-co[hidden]{display:none}
   .stage-main,.stage-side{gap:1rem}
 }
@@ -782,12 +769,8 @@ dialog dd{margin:0}
   .mobile-actions{gap:.32rem}.mobile-btn{min-height:44px;border:0;color:#f7edda;padding:.25rem .4rem}.mobile-btn:hover{background:#ffffff14}
   .mobile-brand{gap:.45rem;white-space:nowrap}.mobile-brand .mark{width:1.62rem;height:1.62rem}
   .rail{box-shadow:0 -1px 6px #14223817;background:#192638}
-  .my-role{margin:0;padding:.4rem 1rem;border:0;border-top:1px solid #c5a36b;border-radius:0}
-  .my-role-text{display:flex;align-items:baseline;flex-wrap:wrap;gap:.12rem .65rem}
-  #room:not([hidden]):has(#reveal:not([hidden])) ~ #message{top:max(.65rem,env(safe-area-inset-top));bottom:auto}
   .rail nav{padding:.17rem .28rem;gap:.12rem}.tab{min-height:50px;gap:.12rem;font-size:.73rem}
   .tab[aria-selected=true]:before{width:1.35rem;left:calc(50% - .675rem)}
-  .loss-notice{padding:.55rem .9rem}.loss-notice strong{font-size:1.16rem}
   .pane{padding:.75rem .65rem 1.25rem;gap:.75rem}
   .card{padding:.85rem .8rem;border-radius:.75rem}
   #claimsCard{gap:.55rem}
@@ -795,7 +778,7 @@ dialog dd{margin:0}
   .roster-switch{width:100%}.roster-switch button{padding:.35rem .45rem}
   .record-person{gap:.55rem}.record-person .avatar{width:2rem;height:2rem}
   #claimSummary .chip{font-size:.72rem}.record-name b{font-size:.96rem}
-  .record-note{font-size:.76rem}.my-claim summary{font-size:.8rem;padding:.35rem 0}
+  .record-note{font-size:.76rem}
   .stage-layout,.stage-main,.stage-side{gap:.75rem}
   .chat-surface{min-height:16rem}.chat-surface .feed{max-height:43dvh;padding:.15rem}
   .chat-surface .message{gap:.4rem}.chat-surface .avatar{width:1.7rem;height:1.7rem;font-size:.9rem}
@@ -803,15 +786,32 @@ dialog dd{margin:0}
 }
 @media(max-width:355px){.record-person .avatar{display:none}.mobile-bar{padding-inline:.5rem}}
 .mast-alive{font-size:.85em;color:#fff2d7;border-left:1px solid #f2e3c97a;margin-left:.15rem;padding-left:.55rem}
-#reportArchive summary{display:flex;align-items:center;gap:.5rem;min-height:44px;cursor:pointer;list-style:none}
-#reportArchive summary::-webkit-details-marker{display:none}
-#reportArchive summary:after{content:'＋';margin-left:auto;color:var(--muted);font:1.2rem var(--sans)}
-#reportArchive[open] summary:after{content:'−'}
-#reportArchive h2{font:700 1rem/1.55 var(--serif)}
-.report-source{color:var(--muted);font-size:.73rem;white-space:nowrap}
-#reportList section{border-top:1px solid var(--line);margin-top:.65rem;padding-top:.55rem}
-#reportList h3{font-size:1rem}
-#reportsCard{padding-block:.38rem}
+.report-history{margin:.55rem 0;color:var(--ink)}
+.report-history h3 small{margin-left:.45rem;color:var(--muted);font:normal .8rem var(--sans)}
+.report-history section{padding:.65rem 0;border-bottom:1px solid var(--line)}
+.report-history h4{margin:0 0 .4rem;font-size:.95rem}
+.report-history table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left;font-size:.9rem}
+.report-history th,.report-history td{padding:.45rem .35rem;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+.report-history th{font-size:.78rem;background:#edf1ed}
+.report-history th:last-child{width:3rem}
+.report-history td small{display:block;color:var(--muted);font-size:.71rem}
+.result-badge{display:inline-grid;place-items:center;width:1.7rem;border:1px solid #46566a;border-radius:.35rem;background:white;color:#253047}
+.result-badge[data-result=black]{background:#283348;color:white}
+#reportForm label{display:grid;width:auto;gap:.18rem;font-size:.8rem}
+.reply-bar,.message-quote{border-left:3px solid #798a97;background:#f2f4f4;color:#394952}
+.reply-bar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.35rem .6rem;flex-shrink:0}
+.reply-bar[hidden],#reportKindLabel[hidden]{display:none}
+.reply-bar>div,.message-quote{min-width:0}
+.reply-bar b,.message-quote b{display:block;font-size:.77rem}
+.reply-bar span,.message-quote span{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:.84rem}
+.reply-bar button{flex-shrink:0}
+.message-quote{box-sizing:border-box;max-width:100%;margin:.18rem 0 0;padding:.25rem .55rem;text-align:left}
+.reply-button{display:none}
+.can-reply .reply-button{display:inline-block;opacity:0;pointer-events:none;padding:.12rem .48rem;min-height:26px;border:1px solid #aab8bd;border-radius:.35rem;color:#324957;background:#fff;font:600 .78rem var(--sans)}
+.can-reply .message{-webkit-touch-callout:none;touch-action:pan-y}
+.can-reply .msg-body{-webkit-user-select:none;user-select:none}
+.can-reply .reply-open .reply-button,.can-reply .reply-button:focus-visible{opacity:1;pointer-events:auto}
+@media(hover:hover){.can-reply .message:hover .reply-button{opacity:1;pointer-events:auto}}
 #room:has(#view-chat:not([hidden])) .scene-mast{min-height:4.6rem;padding-block:.55rem}
 #room:has(#view-chat:not([hidden])) .mast-copy h1{font-size:1.65rem}
 #view-chat{flex:1 1 0;min-height:19.5rem}
@@ -901,6 +901,12 @@ dialog dd{margin:0}
 .ballot-choices label:has(:checked){color:#1e364d;background:#e2ebf0;border-color:#446179;font-weight:700}
 .ballot-choices label:focus-within{outline:2px solid #99651e;outline-offset:1px}
 #confirmBallot{min-height:46px;white-space:normal;overflow-wrap:anywhere}
+#ballotDock:empty,#room:has(#view-all[hidden]) #ballotDock{display:none}
+#ballotDock{padding:.4rem .65rem;background:var(--paper);border-top:1px solid var(--line)}
+#ballotDock button{width:100%}
+#liveMicDock{padding:.4rem .65rem;background:var(--paper);border-top:1px solid var(--line)}
+#liveMicDock #mic{width:100%}
+#ballotDock button:disabled{opacity:1;background:#e0e9e5;color:#29493f}
 #ballotStatus{color:var(--pine);font-size:.95rem}
 #ballotCoDialog{width:min(96vw,37rem);max-height:85dvh;padding:1rem;overscroll-behavior:contain}
 #ballotCoDialog .guide-heading{top:-1rem;margin:0 -1rem .65rem;padding:.65rem 1rem}
@@ -953,26 +959,24 @@ dialog dd{margin:0}
 /* The participant journal has its own day selector and reading order. */
 #overviewSettings:empty,#overviewTurn:not(:has(.card:not([hidden]))){display:none}
 .turn-controls{display:grid;gap:.85rem}
+#allClaim{display:contents}
+#tableClaim{width:100%}
+.claim-buttons{display:flex;align-items:stretch;gap:.5rem}
+#reportButton{flex:none}
 .overview-claim{width:min(100%,38rem);align-self:flex-start}
-#overviewClaimButton{width:100%;min-height:58px;display:flex;gap:.8rem;align-items:center;text-align:left;padding:.55rem 1rem;color:#fffdf3;background:#244b43;border:1px solid #204039;border-radius:.65rem}
-#overviewClaimButton:hover:enabled{background:#30594f}
-#overviewClaimButton:disabled{background:#eef0ed;color:#515e58;border-color:#c8ceca;opacity:1}
-#overviewClaimButton .claim-flag{width:1.65rem;height:1.65rem;color:#efcb89}
-#overviewClaimButton:disabled .claim-flag{color:inherit}
+#overviewClaimButton{min-width:0;max-width:100%;justify-content:flex-start;text-align:left}
 #overviewClaimButton span{min-width:0;overflow-wrap:anywhere}
 #overviewClaimButton b,#overviewClaimButton small{display:block}
-#overviewClaimButton b{font-size:1.1rem}
-#overviewClaimButton small{font-size:.8rem}
+#overviewClaimButton b{font-size:.97rem}
+#overviewClaimButton small{margin-top:.1rem;font-size:.74rem;font-weight:500}
 .claim-arrow{margin-left:auto;transform:rotate(90deg)}
 #overviewClaimButton[aria-expanded=true] .claim-arrow{transform:rotate(-90deg)}
-#overviewClaimPanel{padding:.8rem 1rem;background:var(--paper);border:1px solid #b7c9bf;border-top:0;border-radius:0 0 .65rem .65rem}
-#overviewClaimButton[aria-expanded=true]{border-radius:.65rem .65rem 0 0}
-#overviewClaimPanel #claimForm{border:0;padding:0}
-#overviewClaimPanel #reportForm{margin-top:.75rem;padding-top:.75rem}
+#overviewClaimPanel{margin-top:.5rem;padding:.85rem 1rem;background:var(--paper);border:1px solid #d2c8b7;border-radius:.75rem}
+#overviewClaimPanel .co-controls{border:0;padding:0}
 #overviewClaimPanel .subtle{margin-top:.45rem}
 #overviewClaimPanel select{min-width:0;max-width:100%}
 .journal-link{align-self:flex-start}
-#room.in-play:has(#view-stage:not([hidden])) :is(#speakerStrip,#lossNotice,#readingPanel,#heroNote){display:none}
+#room.in-play:has(#view-stage:not([hidden])) :is(#speakerStrip,#morningNotice,#readingPanel,#heroNote){display:none}
 #view-stage:has(.journal:not([hidden])){max-width:60rem}
 .journal .card-head{align-items:center;flex-wrap:wrap}
 .journal-events{list-style:none;margin:.85rem 0 0;padding:0}
@@ -987,3 +991,40 @@ dialog dd{margin:0}
 .journal-event.personal b{color:#59446c;background:#f1edf5}
 .journal-event p{margin:.22rem 0 0;font-weight:600;line-height:1.55}
 #moreLog{margin-top:1rem;border-top:1px solid var(--line)}
+
+/* Public day-by-day record, shared by the village journal and the capture board. */
+.day-progress{min-width:0;container-type:inline-size}
+.day-progress table{width:100%;border-collapse:collapse;table-layout:fixed}
+.day-progress th,.day-progress td{padding:.55em;text-align:left;vertical-align:top;border-bottom:1px solid currentColor;overflow-wrap:anywhere}
+.day-progress th:first-child{width:4.6em}
+.day-progress td p{margin:0}.day-progress td p+p{margin-top:.4em}
+.day-progress small{display:block;margin-top:.5em}.day-progress .day-field{display:none}
+@container(max-width:560px){
+  .day-progress table,.day-progress tbody,.day-progress tr{display:block}
+  .day-progress thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .day-progress tbody th{display:block;width:100%;padding:.4em 0}
+  .day-progress td{display:grid;grid-template-columns:5.3em minmax(0,1fr);gap:.55em;border:0;padding:.22em 0}
+  .day-progress .day-field{display:block;font-weight:650}
+}
+.board-view-switch{border:1px solid var(--edge);border-radius:.45em;color:var(--accent);padding:.35em .65em;min-height:40px;font:inherit}
+.game-board[data-display=timeline]{grid-template-areas:"head" "timeline";grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.cast-timeline{grid-area:timeline;overflow:auto;color:#fff9e9;background:var(--stage);padding:1em;border-radius:.5em;min-height:0}
+.cast-timeline h2{color:var(--accent);margin:0 0 .55em}.cast-timeline .day-progress th,.cast-timeline .day-progress td{border-color:var(--edge)}
+
+#chatDock{background:var(--paper);color:var(--ink);border-top:1px solid var(--line);padding:.35rem clamp(.65rem,2vw,1.5rem) .55rem}
+.chat-dock-head{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem;min-height:1.75rem;margin-bottom:.2rem}
+.chat-dock-head strong{font-size:.9rem;color:var(--pine)}
+.chat-dock-head small{font-size:.78rem;color:var(--muted)}
+.chat-dock-head #composerHistory{margin-inline-start:auto;flex:none}
+#chatDock .compose{margin:0}
+#chatDock .compose input{font-size:1rem}
+#chatDock .compose:has(input:disabled){background:#f3f3ef}
+#chatDock .compose input:disabled{color:#495855;opacity:1}
+#chatDock.private-destination{border-top-color:#b98898}
+#chatDock.private-destination .chat-dock-head strong{color:#624a70}
+.chat-declaration .msg-body{border-inline-start:3px solid #998051;padding-inline-start:.65rem}
+.chat-declaration .meta .chat-report-label{color:#6e5528;font-weight:650}
+@media(max-width:420px){.chat-dock-head{gap:.35rem}.chat-dock-head small{font-size:.72rem}}
+
+.morning-message{overflow-wrap:anywhere;padding:.45rem .7rem;border-inline-start:3px solid #998051}
+.morning-message p{margin:.15rem 0 0}

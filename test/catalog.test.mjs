@@ -4,6 +4,7 @@ import {act, addPlayer, advance, canHear, leave, newRoom, view} from '../game.mj
 import {roles, roleGroups, overlays, dependencies, seatsIn, customProblem, faction, foxKinds, wolfKinds} from '../public/rules.js';
 import {needsRoleChoice, roleGuide} from '../public/role-guide.js';
 import {publicBoard} from '../public/board.js';
+import {privateRoleNotices} from '../public/role-results.js';
 import {die, settle, winners, winningSide} from '../role-outcomes.mjs';
 import {actions, votePower} from '../role-actions.mjs';
 import {firstReadings, mediumLine, reading} from '../role-world.mjs';
@@ -62,6 +63,7 @@ for(const id of Object.keys(roles)){
       assert(dealt.notes.some(s=>s.includes('変化')));
     }
     else assert.equal(r.players.filter(p=>p.role===id).length,counts[id]);
+    let previousViews = r.players.map(p=>structuredClone(info(r,p.id)));
     for(let i=0;i<80&&r.phase!=='ended';i++){
       const turn=r.turn;
       const living=r.players.filter(p=>p.alive);
@@ -80,6 +82,17 @@ for(const id of Object.keys(roles)){
       }
       if(r.turn===turn)tick(r);
       assert(r.turn>turn);
+      const views = r.players.map(p=>structuredClone(info(r,p.id)));
+      const broadcast = publicBoard(views[0]);
+      views.forEach((state,index)=>{
+        const previous = previousViews[index], notices = privateRoleNotices(previous,state);
+        assert.deepEqual(publicBoard(state),broadcast);
+        for (const [i,text] of state.readings.entries()) if (i>=previous.readings.length) {
+          assert(notices.some(n=>n.kind==='private' && n.title===state.readingTitles[i] && n.text===text));
+        }
+        assert.deepEqual(privateRoleNotices(state,state),[]);
+      });
+      previousViews = views;
     }
     assert.equal(r.phase,'ended',roles[id][0]);
     assert(r.winner);assert.equal(r.deadline,0);
@@ -308,6 +321,13 @@ test('night suppression, detective reports and baked bread are tied to the livin
   assert(!info(r,4).notes.length);tick(r);tick(r);assert(info(r,3).powers.some(a=>a.id==='scan'));
   const b=board(['wolf','名探偵','新聞配達','citizen','citizen']);power(b,1,'attack',4);tick(b);
   assert.match(info(b,2).notes.at(-1),/席4 は市民/);assert(b.log.some(s=>s.includes('人狼の襲撃')));
+  const news=publicBoard(info(b,2)).news;
+  assert(news.some(e=>e.day===2 && e.text==='新聞：席4（人狼の襲撃）'));
+  assert(!news.some(e=>e.text.includes('席4 は市民')));
+  const hood=board(['wolf','赤ずきん','新聞配達','新聞配達','citizen','citizen']);
+  power(hood,1,'attack',2);tick(hood);
+  assert.equal(seat(hood,2).fx.cause,'仮死');
+  assert.deepEqual(info(hood,6).news.filter(e=>e.text.startsWith('新聞：')).map(e=>e.text),['新聞：席2（夜の脱落）']);
 });
 
 test('悪徳政治家の交換は通常の開票で一度だけ。決選候補以外を処刑しない', () => {
@@ -429,10 +449,13 @@ test('病人は翌晩だけ狼の行動を止め、長老は一度耐えて死�
   const r = board(['wolf','病人','長老','seer','citizen','citizen','citizen','citizen']);
   power(r,1,'attack',2); tick(r); tick(r); tick(r);
   assert.deepEqual(info(r,1).powers,[]);
+  assert.equal(info(r,1).notes.at(-1),'今夜は役職の行動を選べません。');
+  assert(!JSON.stringify(publicBoard(info(r,1))).includes('役職の行動を選べません'));
   power(r,4,'scan',1); tick(r); tick(r); tick(r);
   power(r,1,'attack',3); tick(r); assert(alive(r,3)); tick(r); tick(r);
   power(r,1,'attack',3); tick(r); assert(!alive(r,3)); tick(r); tick(r);
   assert.deepEqual(info(r,4).powers,[]); assert(info(r,1).powers.some(a=>a.id==='attack'));
+  assert.equal(info(r,4).notes.at(-1),'今夜は役職の行動を選べません。');
 });
 
 test('神父・風来坊・詩人は、護衛に来た人物と訪問先を各自の能力どおりに報告する', () => {
@@ -441,6 +464,7 @@ test('神父・風来坊・詩人は、護衛に来た人物と訪問先を各�
   assert.match(info(r,3).notes.at(-1),/席2 は狩人/);
   assert.match(info(r,4).notes.at(-1),/席2 は今夜能力を使いました/);
   assert(r.log.some(line=>/狩人 が 席3|風来坊 が 席2/.test(line)));
+  assert(info(r,6).news.some(e=>e.kind==='morning' && e.phase==='dawn' && e.day===2 && e.text.startsWith('詩人の歌：')));
   tick(r); tick(r); power(r,4,'track',2); tick(r);
   assert.match(info(r,4).notes.at(-1),/席2 は今夜行動しませんでした/);
 });
@@ -460,7 +484,9 @@ test('イタコ・魔法少女・二丁拳銃・聖騎士は選んだ能力と�
   tick(r); tick(r); assert.deepEqual(powers(3),['scan']);
   power(r,3,'scan',1); tick(r); assert.match(info(r,3).notes.at(-1),/席1 は人狼です/);
   assert.deepEqual(info(r,2).readingTitles,['イタコが調べた死者の役職']);
-  assert.deepEqual(info(r,3).readingTitles,['魔法少女の霊能結果','魔法少女の占い結果']);
+  assert.deepEqual(info(r,3).readingTitles,['魔法少女の霊能結果','魔法少女の護衛記録','魔法少女の占い結果']);
+  assert.match(info(r,3).readings[1],/護衛先：席7/);
+  assert(!JSON.stringify(publicBoard(info(r,3))).includes('護衛先：席7'));
 });
 
 test('狼少女の偽装はその夜だけ、黒い占い師・背徳の呪術師の組み合わせは呪殺を起こす', () => {
@@ -514,6 +540,49 @@ test('キューピット・ねずみ娘・復讐者と追加勝利は決着し�
   tick(r); vote(r,10,7); tick(r); power(r,1,'attack',8); power(r,6,'enemy',1); tick(r);
   tick(r); vote(r,10,1); tick(r);
   assert.equal(r.winner,'恋人陣営'); assert.deepEqual(r.victors,[2,3,4,5,6,7,8,9]);
+});
+
+test('てるてる坊主の処刑で村は続き、後日全滅しても本人の追加勝利が残る', () => {
+  const r = board(['強欲な人狼','てるてる坊主','猫又','citizen','citizen'],'vote');
+  vote(r,4,2);
+  rawTick(r);
+  assert.equal(r.phase,'night');
+  assert.deepEqual(r.players.filter(p=>p.alive).map(p=>p.id),[1,3,4,5]);
+  assert.equal(seat(r,2).fx.cause,'処刑');
+
+  power(r,1,'attack',4);
+  rawTick(r); // 翌朝は狼・猫又・市民が生存。
+  rawTick(r); // 投票へ。
+  rawTick(r); // 処刑を見送って夜へ。
+  power(r,1,'attack',3);
+  power(r,1,'greedy',5);
+  rawTick(r);
+  assert.equal(r.phase,'ended');
+  assert.equal(r.winner,'全滅');
+  for (const p of r.players) {
+    const result = view(r,p).players;
+    assert(result.every(o=>!o.alive));
+    assert.deepEqual(result.filter(o=>o.won).map(o=>o.id),[2]);
+  }
+});
+
+test('処刑を生き延びたてるてる坊主が後で狼に噛まれても追加勝利しない', () => {
+  const r = board(['wolf','てるてる坊主','聖職者','citizen','citizen'],'night',0);
+  power(r,3,'holy',2);
+  firstDawn(r);
+  rawTick(r);
+  vote(r,4,2);
+  rawTick(r);
+  assert(alive(r,2));
+  assert.equal(r.executed,null);
+  power(r,1,'attack',2);
+  rawTick(r);
+  assert.equal(seat(r,2).fx.cause,'人狼の襲撃');
+  rawTick(r);
+  vote(r,3,1);
+  rawTick(r);
+  assert.equal(r.winner,'市民陣営');
+  assert.equal(info(r,2).players.find(p=>p.id===2).won,false);
 });
 
 test('激愛女の反撃とジキルとハイドの人格交代が勝敗に反映される', () => {
@@ -946,6 +1015,7 @@ test('復讐者は封印の通知を受けず、その夜にも仇敵を指名�
   const r=board(['wolf','封魔の狼信者','復讐者','citizen','citizen'],'vote');
   power(r,2,'seal',3);tick(r);assert(!info(r,3).notes.some(s=>s.includes('封じ')));
   power(r,3,'enemy',1);tick(r);assert.equal(seat(r,3).fx.enemy,1);
+  assert(info(r,3).notes.includes('仇敵：席1。'));assert(!info(r,1).notes.includes('仇敵：席1。'));
 });
 
 test('襲撃のゾンビの追加襲撃は感染の入力にならず、感染を取り消すと再び未入力になる', () => {
@@ -1167,5 +1237,144 @@ test('パン屋と毎朝の新聞配達の死亡は翌朝に村へ伝わり、�
     if(drunk)seat(r,2).fx.subs.push('酔っぱらい');
     power(r,1,'attack',2);tick(r);
     assert.equal(r.log.includes('今日は'+item+'が届きませんでした。'),!drunk);
+    assert.equal(info(r,3).news.some(e=>e.day===2 && e.kind==='morning' && e.text==='今日は'+item+'が届きませんでした。'),!drunk);
+  }
+});
+test('複数のパン屋がいても朝のパンは村全員に一件届き、最後の一人が倒れた翌朝だけ不着を知らせる',()=>{
+  const r=board(['新種の人狼','baker','baker','チキン','チキン','citizen','citizen','citizen'],'night',0);
+  r.moderation.appeals='first';
+  const bread='パンが焼けました。', missing='今日はパンが届きませんでした。';
+  const breadNews=(p,day)=>view(r,p).news.filter(e=>e.kind==='morning' && e.day===day && e.text.includes('パン')).map(e=>e.text);
+  firstDawn(r);
+  assert.equal(r.phase,'appeal');
+  for(const p of r.players)assert.deepEqual(breadNews(p,1),[bread]);
+  const notices=info(r,6).news.filter(e=>e.kind==='morning');
+  assert(notices.every(e=>e.phase==='dawn' && e.day===1));
+  assert.deepEqual(notices.map(e=>e.text),[bread,'新種の人狼の気配があります。','チキンの鳴き声が響きました。']);
+  assert(publicBoard(info(r,1)).news.some(e=>e.day===1 && e.text===bread));
+  assert.deepEqual(r.chat.map(m=>m.text),notices.map(e=>e.text));
+  assert(r.chat.every(m=>m.kind==='morning' && m.from===null && m.name==='朝のお知らせ' && m.day===1));
+  assert(publicBoard(info(r,1)).chat.some(m=>m.kind==='morning' && m.text===bread));
+  for(const [target,day,expected] of [[2,2,[bread]],[3,3,[missing]],[6,4,[]]]){
+    go(r,1,'scene',{phase:'night'});power(r,1,'attack',target);tick(r);
+    for(const p of r.players){
+      assert.deepEqual(breadNews(p,day),expected);
+      assert.deepEqual(view(r,p).chat.filter(m=>m.day===day && m.text.includes('パン')).map(m=>m.text),expected);
+    }
+  }
+});
+
+test('夜の追加行動がすべて済んでから、道連れと後追いを犠牲者・新聞・探偵に一度ずつ載せる',()=>{
+  const r=board(['wolf','わら人形','新聞配達','名探偵','citizen','citizen','citizen','citizen']);
+  seat(r,5).fx.partners=[6];seat(r,6).fx.partners=[5];
+  power(r,1,'attack',2);tick(r);
+  assert.equal(r.phase,'judgment');
+  assert(!r.news.some(e=>e.kind==='nightLoss'));assert.deepEqual(r.chat,[]);
+  power(r,2,'revenge',5);
+  assert.equal(r.phase,'day');
+  const news=info(r,7).news.filter(e=>e.kind==='nightLoss');
+  assert.equal(news.length,1);
+  assert.deepEqual(news[0].casualties,{bitten:['席2'],other:['席5','席6']});
+  const paper=r.chat.filter(m=>m.kind==='morning' && m.text.startsWith('新聞：'));
+  assert.equal(paper.length,1);assert.match(paper[0].text,/席2（人狼の襲撃）、席5（道連れ）、席6（後追い）/);
+  assert.deepEqual(info(r,4).readings,['席2 はわら人形です。','席5 は市民です。','席6 は市民です。']);
+  assert.deepEqual(info(r,7).readings,[]);
+});
+
+test('夜の追加行動で新聞配達が死亡した朝は不配になり、わら人形が退出しても襲撃の記録は残る',()=>{
+  for(const mode of ['新聞配達を指名','退出','時間切れ','村主の場面変更']){
+    const r=board(['wolf','わら人形','新聞配達','名探偵','citizen','citizen','citizen']);
+    power(r,1,'attack',2);tick(r);
+    if(mode==='新聞配達を指名')power(r,2,'revenge',3);
+    if(mode==='退出')leave(r,seat(r,2),1000);
+    if(mode==='時間切れ')tick(r);
+    if(mode==='村主の場面変更')go(r,1,'scene',{phase:'vote'});
+    const news=r.news.filter(e=>e.kind==='nightLoss');
+    assert.equal(news.length,1);assert.deepEqual(news[0].casualties.bitten,['席2']);
+    assert.equal(news[0].casualties.other.length,mode==='退出'?0:1);
+    if(mode==='新聞配達を指名')assert.deepEqual(r.chat.map(m=>m.text),['今日は新聞が届きませんでした。']);
+  }
+});
+
+test('迷惑な狩人がサイコを護衛した夜は、狩人まで襲撃が届いた場合に限ってサイコを道連れにする',()=>{
+  for(const hit of ['襲撃','見送り','他の狩人が護衛']){
+    const r=board(['能ある人狼','迷惑な狩人','サイコ','guard','citizen','citizen']);
+    power(r,2,'guard',3);
+    if(hit==='他の狩人が護衛')power(r,4,'guard',2);
+    if(hit==='見送り')power(r,1,'spare');else power(r,1,'attack',2);
+    tick(r);
+    assert(!alive(r,2));assert.equal(alive(r,3),hit!=='襲撃');
+    if(hit==='襲撃')assert.equal(seat(r,3).fx.cause,'道連れ');
+  }
+});
+
+test('仇敵のサンタ・トナカイの退去と、仇敵が実際に死亡した場合で復讐者の勝敗が分かれる',()=>{
+  for(const enemy of [2,3,5]){
+    const r=board(['能ある人狼','サンタ','赤鼻のトナカイ','復讐者','citizen','citizen'],'night',0);
+    power(r,4,'enemy',enemy);
+    for(const gift of [1,3,4,5,6]){
+      if(r.day){go(r,1,'scene',{phase:'night'});power(r,1,'spare');}
+      power(r,2,'gift',gift);tick(r);
+    }
+    assert(seat(r,2).fx.departed && seat(r,3).fx.departed);
+    go(r,1,'scene',{phase:'night'});power(r,1,'attack',5);tick(r);
+    go(r,1,'vote');vote(r,6,1);tick(r);
+    assert.equal(r.winner,'市民陣営');
+    assert.equal(info(r,4).players[3].won,enemy===5);
+  }
+});
+
+test('30日目の夜は最終行動を解決し、未決着なら全員死亡、決着していれば通常の勝者を確定する',()=>{
+  for(const target of [1,6]){
+    const r=board(['wolf','わら人形','てるてる坊主','聖職者','巫女','citizen','citizen','citizen'],'vote',30);
+    vote(r,1,3);tick(r);
+    power(r,1,'attack',2);power(r,4,'holy',7);power(r,5,'shrine');tick(r);
+    assert.equal(r.phase,'judgment');power(r,2,'revenge',target);
+    assert.equal(r.phase,'ended');assert.equal(r.day,30);
+    assert(r.news.every(e=>e.day<=30));
+    const state=info(r,4);
+    if(target===1){
+      assert.equal(state.winner,'市民陣営');assert(alive(r,5));assert(alive(r,7));
+    }else{
+      assert.equal(state.winner,'全滅');assert(!state.players.some(p=>p.alive));
+      assert.deepEqual(state.players.filter(p=>p.won).map(p=>p.id),[3]);
+      assert.match(state.news.at(-1).text,/30日目の夜/);
+    }
+    go(r,1,'again');assert.equal(r.day,0);assert(!r.dawnReport);assert.deepEqual(r.chat,[]);
+  }
+});
+
+test('非公開開票は補正・入れ替え後の得票だけを席順で渡し、決選は決選の候補だけを載せる',()=>{
+  const r=board(['wolf','市長','悪徳政治家','citizen','citizen','citizen','墓場の司祭'],'vote');
+  r.moderation.showVotes=false;seat(r,4).fx.subs=['疫病神'];
+  seat(r,7).alive=false;seat(r,7).fx.graveVote=true;
+  vote(r,2,6);vote(r,4,5);vote(r,1,5);vote(r,7,5);power(r,3,'swap',4,6);tick(r);
+  const expected=[0,0,0,2,2,0];
+  assert.equal(r.phase,'defense');
+  while(r.phase==='defense')tick(r);
+  vote(r,2,5);tick(r);
+  for(const p of r.players){
+    const state=view(r,p);
+    assert.deepEqual(state.votes,[]);
+    const [first,final]=state.voteTotals;
+    assert.equal(first.runoff,false);assert.equal(final.runoff,true);
+    assert.deepEqual(first.totals,expected.map((count,i)=>({target:i+1,count})));
+    assert.deepEqual(final.totals,[{target:4,count:0},{target:5,count:2}]);
+    assert.deepEqual(Object.keys(first).sort(),['day','result','runoff','totals']);
+    const stream=publicBoard(state);assert.deepEqual(stream.ballots,[]);
+    assert.deepEqual(stream.totals,[{name:'席4',count:0},{name:'席5',count:2}]);
+  }
+});
+
+test('襲撃で勝敗が決まった朝も、パンの配達・不配は結果画面のチャットに残る',()=>{
+  for(const target of [2,3]){
+    const r=board(['wolf','baker','citizen']);
+    power(r,1,'attack',target);tick(r);
+    assert.equal(r.phase,'ended');
+    for(const p of r.players){
+      const posts=view(r,p).chat.filter(m=>m.kind==='morning');
+      assert.deepEqual(posts.map(m=>[m.day,m.from,m.text]),[[2,null,target===2?'今日はパンが届きませんでした。':'パンが焼けました。']]);
+    }
+    assert.equal(r.news.at(-1).kind,'ended');
   }
 });

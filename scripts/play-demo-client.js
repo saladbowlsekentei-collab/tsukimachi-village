@@ -3,11 +3,15 @@
 connected = true;
 call = {update(){},close(){},peers:new Map(),hasChatListeners:()=>false};
 connect({type:'demo'});
-sfx.enabled = false;
+// The standalone tour uses the synthesized declaration chime on live posts.
+// The participant's effect switch and explicit sound previews still work here.
+const demoPlay = sfx.play.bind(sfx);
+sfx.play = (cue,options) => (cue==='declaration' || options?.force) ? demoPlay(cue,options) : false;
+sfx.unlock = () => SoundEffects.prototype.unlock.call(sfx,{preload:false});
 announcer.enabled = false;
 renderSoundControls();
 {
-  $('openBroadcast').onclick=()=>parent.demoBroadcast(window);
+  $('overviewBroadcast').onclick=$('openBroadcast').onclick=()=>parent.demoBroadcast(window);
   $('verifyPeople').onclick=()=>notice('端末の確認番号は実際の入村時に表示されます。');
   document.addEventListener('click',e=>{
     const b=e.target.closest('button');
@@ -39,4 +43,5 @@ window.demoLocate = (tab, id) => {
   target.scrollIntoView({block:'center'});
 };
 window.demoTab = () => activeTab;
+window.demoResetDeclarations = () => resetDeclarations($('room'));
 parent.demoReady(window);

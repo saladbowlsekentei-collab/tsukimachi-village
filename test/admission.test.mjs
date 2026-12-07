@@ -8,6 +8,38 @@ import {recommended} from '../public/rules.js';
 
 sessionTests(memoryVillage);
 
+test('同じ5人で2局続け、再戦の瞬間に切断した2人も元の席で3局目を始められる',async t=>{
+  const server=memoryVillage(t), secret=newSecret();
+  const host=await login(server,'create','村主',secret), seats=[host];
+  await saveLineup(host.ws,{wolf:1,citizen:4});
+  for(let i=2;i<=5;i++)seats.push(await join(server,host,'席'+i,secret));
+  let turn=0;
+  for(const round of [1,2,3]){
+    const opening=seats.map(s=>waitFor(s.ws,m=>m.state?.phase==='night' && m.state.round===round));
+    host.ws.send(JSON.stringify({type:'start',turn}));
+    const states=(await Promise.all(opening)).map(m=>m.state);
+    assert.deepEqual(states.map(s=>s.me),[1,2,3,4,5]);
+    if(round===3)break;
+    const day=await request(host.ws,{type:'cut',turn:states[0].turn},m=>m.state?.phase==='day');
+    const vote=await request(host.ws,{type:'vote',turn:day.state.turn},m=>m.state?.phase==='vote');
+    const wolf=states.find(s=>s.role==='wolf').me;
+    const ended=waitFor(host.ws,m=>m.state?.phase==='ended');
+    for(const [i,s] of seats.entries())s.ws.send(JSON.stringify({type:'choose',turn:vote.state.turn,target:i+1===wolf?wolf%5+1:wolf}));
+    turn=(await ended).state.turn;
+    const away=waitFor(host.ws,m=>m.state?.players.filter(p=>!p.connected).length===2);
+    for(const s of seats.slice(-2))s.ws.close();
+    await away;
+    const lobby=(await request(host.ws,{type:'again',turn},m=>m.state?.phase==='lobby')).state;
+    assert.deepEqual(lobby.players.filter(p=>!p.connected).map(p=>p.id),[4,5]);
+    for(const id of [4,5]){
+      const saved=seats[id-1];
+      seats[id-1]=await login(server,'resume','席'+id,secret,host.code,saved);
+      assert.equal(seats[id-1].token,saved.token);
+    }
+    turn=lobby.turn;
+  }
+});
+
 test('a daytime faction text frame reaches only the eligible endpoint through the relay',async t=>{
   const server=memoryVillage(t), secret=newSecret(), host=await login(server,'create','村主',secret), seats=[host];
   await saveLineup(host.ws,{wolf:1,fox:1,'ささやく背教者':1,'背徳者':1,citizen:1});
@@ -138,8 +170,13 @@ test('the relay delivers afterlife text only to the other dead seat and drops mu
   await request(sender.ws,{type:'say',turn:night.turn,text:'通常のチャット'},type('error'));
   assert.equal(heard.length,1);assert.equal(heard[0][0],CHAT_VERSION);assert.equal(heard[0][HEADER],first.me);
   assert.deepEqual(new Uint8Array(await openFrame(heard[0],second.me,rx.receive)),plain);assert.equal(other.length,0);
-  await next(night,'day');await sendPacket(CHAT_VERSION,2);
+  const morning=await next(night,'day');await sendPacket(CHAT_VERSION,2);
   await request(sender.ws,{type:'say',turn:night.turn,text:'翌朝'},type('error'));assert.equal(heard.length,1);
+  sender.ws.send(await sealFrame(header(morning.turn,3,privateChatVersions.afterlife),first.me,keys,plain));
+  const refreshed=await request(sender.ws,{type:'refresh'},m=>m.type==='state');
+  assert(refreshed.state.factionChats.some(r=>r.id==='afterlife'));
+  assert.equal(heard.length,2);assert.equal(other.length,0);
+  assert.deepEqual(new Uint8Array(await openFrame(heard[1],second.me,rx.receive)),plain);
 });
 
 test('only the current host sees and decides pending requests, which get no seat or audio',async t=>{
@@ -177,11 +214,12 @@ test('only the current host sees and decides pending requests, which get no seat
 });
 
 test('an unanswered application expires and cannot be approved after a new application',async t=>{
-  t.mock.timers.enable({apis:['setTimeout']});
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()});
   const server=memoryVillage(t), secret=newSecret();
   const owner=await login(server,'create','村主',secret);
   const listed=waitFor(owner.ws,m=>m.state?.joinRequests?.length===1);
   const guest=await login(server,'join','旅人',secret,owner.code,null,'waiting');
+  assert.equal(guest.response.expiresAt, Date.now()+180_000);
   const old=(await listed).state.joinRequests[0].id;
   const denied=waitFor(guest.ws,type('denied'),181_000);
   t.mock.timers.tick(180_000);

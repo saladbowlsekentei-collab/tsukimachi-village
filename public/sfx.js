@@ -7,6 +7,7 @@ const STORAGE_KEY = 'tsukimachi-sfx';
 export const CUE_LIST = [
   ['dawn', '朝（夜明け）'],
   ['discussion', '自由討論'],
+  ['declaration', 'CO・結果報告'],
   ['dusk', '夕方（投票）'],
   ['wolfHowl', '夜（オオカミの遠吠え）'],
   ['runoff', '決選・弁明'],
@@ -277,7 +278,7 @@ export class SoundEffects {
 
   // Call from a user gesture: browsers only start audio after one, and the recordings are fetched
   // here so that the first howl of a game is not late.
-  unlock() {
+  unlock({preload = true} = {}) {
     if (!this.enabled) return;
     try {
       const ctx = this.ensureContext();
@@ -285,7 +286,7 @@ export class SoundEffects {
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {});
       }
-      for (const cue of Object.keys(SAMPLE_FILES)) this.sample(cue);
+      if (preload) for (const cue of Object.keys(SAMPLE_FILES)) this.sample(cue);
     } catch {}
   }
 
@@ -318,9 +319,13 @@ export class SoundEffects {
   schedule(ctx, cue) {
     const now = ctx.currentTime + 0.02;
     const bus = this.cueBus;
-    this.stopSamples(ctx);
+    if (cue !== 'declaration') this.stopSamples(ctx);
 
     switch (cue) {
+      case 'declaration':
+        bellStrike(ctx, bus, now, 880, 0.14, 0.19, [1, 2]);
+        bellStrike(ctx, bus, now + 0.09, 1174.66, 0.27, 0.17, [1, 2]);
+        break;
       case 'wolfHowl':
         // 本物のオオカミの遠吠え（一匹が鳴き、遠くで群れが応える）。
         this.playSample(ctx, cue);

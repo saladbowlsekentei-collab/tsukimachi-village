@@ -1,5 +1,5 @@
-// The worker accepts only PCM captured by this tab's push-to-talk microphone.
-// Each press owns a recognizer, so delayed words can never move to another audience.
+// The worker accepts only PCM captured by this tab's active microphone.
+// Each microphone session owns a recognizer, so delayed words can never move to another audience.
 export class LocalCaptions {
   constructor(onChange,onError) {
     this.onChange=onChange;this.onError=onError;

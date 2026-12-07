@@ -18,7 +18,7 @@ const cut = () => send(1,'cut');
 const speak = (id, text) => send(id, 'say', {text});
 const report = (id, role, target, result) => {
   send(id, 'claim', {role});
-  send(id, 'report', {kind:role,target,result});
+  send(id, 'report', {kind:role,target,result,resultDay:seats[id-1].readings.at(-1)?.day});
 };
 const power = (id, ability, target) => send(id, 'power', {ability,ids:[target]});
 const chapters = [];
@@ -65,7 +65,7 @@ assert.equal(room.winner,'市民陣営');
 function catalogEntry(id) {
   const r = newRoom('ROLE77');
   const counts = {citizen:4,wolf:1};
-  counts[id] = ['恋人','双子','ささやく双子'].includes(id)?2:(counts[id] || 1);
+  counts[id] = ['恋人','双子','ささやく双子','チキン'].includes(id)?2:(counts[id] || 1);
   if(id!=='wolf' && wolfKinds.has(id)) counts.citizen=5;
   if(dependencies[id]) counts[dependencies[id][0]]=1;
   for(let i=0;i<seatsIn(counts);i++) addPlayer(r,names[i] || '席'+(i+1));
@@ -79,12 +79,12 @@ function catalogEntry(id) {
     auto:v.autoFirstScan, known, notes:[...v.companions,...v.notes], readings:v.readings};
 }
 const catalog = Object.fromEntries(Object.keys(roles).map(id=>[id,catalogEntry(id)]));
-const boardSource = [await read('public/rules.js'),await read('public/board.js')].join('\n')
+const boardSource = [await read('public/rules.js'),await read('public/declarations.js'),await read('public/board.js')].join('\n')
   .replace(/^import .*\n/gm, '').replace(/^export /gm, '');
-const css=await read('public/style.css');
+const css=(await Promise.all([read('public/style.css'),read('public/bulletin.css')])).join('\n');
 const captureDoc = '<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配信用画面</title><style>'
   + css + '</style><body class="broadcast-page"><main><section id="board" class="game-board"></section></main><script>'
-  +boardSource+'\nfunction showBoard(b){drawBoard(document.getElementById("board"),{...b,deadline:b.deadline?Date.now()+b.deadline*1000:0});}</script></body></html>';
+  +boardSource+'\nfunction resetCapture(){resetDeclarations(document.getElementById("board"));}\nfunction showBoard(b){drawBoard(document.getElementById("board"),{...b,deadline:b.deadline?Date.now()+b.deadline*1000:0});}</script></body></html>';
 const scene = (await read('public/village.js')).split('const STAGE_PALETTES')[1];
 // Bare module names resolve to embedded data URLs, including from a file:// document.
 async function offlineModules(entries, extras = {}) {
@@ -109,7 +109,7 @@ async function offlineModules(entries, extras = {}) {
   return {imports};
 }
 function jsURL(s) {return 'data:text/javascript;base64,'+Buffer.from(s).toString('base64');}
-const engineMap=await offlineModules(['scripts/play-demo-session.mjs','public/board.js']);
+const engineMap=await offlineModules(['scripts/play-demo-session.mjs','public/board.js','public/role-results.js','public/mic-toggle.js','public/sfx.js']);
 engineMap.imports['village-demo/random']=jsURL('export const randomInt = max => Math.floor(Math.random()*max);');
 const client=await read('scripts/play-demo-client.js');
 const clientMap=await offlineModules(['public/app.js'],{'public/app.js':'\n'+client});
@@ -118,7 +118,10 @@ Object.defineProperty(navigator,"wakeLock",{value:undefined});
 window.fetch=async path=>{if(path==='/villages')return new Response('{"villages":[]}');throw Error('デモはオフラインです');};
 window.WebSocket=class {static OPEN=1;readyState=1;send(raw){const m=JSON.parse(raw);if(m.type!=='ping'&&m.type!=='refresh')parent.demoInput(window,m);}close(){this.readyState=3;}};
 <\/script>`;
+const controlsCSS=await read('public/play-controls.css');
 const clientDoc=(await read('public/index.html'))
+  .replace('<link href="/play-controls.css" rel="stylesheet">',()=>'<style>'+controlsCSS+'</style>')
+  .replace('<link href="/bulletin.css" rel="stylesheet">','')
   .replace('<link href="/style.css" rel="stylesheet">',()=>'<style>'+css+'</style>')
   .replace('<script type="module" src="/app.js"></script>',()=>bootstrap+'<script type="importmap">'+JSON.stringify(clientMap)+'</script><script type="module">import "village-demo/public/app.js";</script>');
 const data = JSON.stringify({chapters,catalog,deal,captureDoc,clientDoc}).replaceAll('<','\\u003c');

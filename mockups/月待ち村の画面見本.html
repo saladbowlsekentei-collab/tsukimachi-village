@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#142e29">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>月待ち村｜ゲーム画面の見本</title>
+<style>
+:root{color-scheme:light;--pine:#183b31;--rail:#142e29;--cream:#f6f5ed;--paper:#fffef8;--ink:#21352c;--muted:#52665a;--line:#d7dcd0;--sage:#deeadc;--gold:#e6c783;--serif:"Hedvig Letters Serif","Yu Mincho","Hiragino Mincho ProN","Noto Serif CJK JP",serif;--sans:"Barlow","Yu Gothic","Hiragino Kaku Gothic ProN",Meiryo,sans-serif;font:100%/1.55 var(--sans);color:var(--ink);background:var(--cream)}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.56}button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid #bd8139;outline-offset:3px}
+button{border:0;background:transparent}h1,h2,h3,p,ul,ol{margin:0}ul,ol{list-style:none;padding:0}[hidden]{display:none!important}.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.icons{position:absolute;width:0;height:0;overflow:hidden}.icon{width:1.2em;height:1.2em;display:inline-block;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.shell{display:grid;grid-template-columns:clamp(11.5rem,16vw,15.5rem) minmax(0,1fr);height:100vh;height:100dvh;overflow:hidden}
+.rail{display:flex;flex-direction:column;background:var(--rail);color:#f2efdc;padding:clamp(1.15rem,2.1vw,2rem) 1rem;min-height:0}
+.brand{display:flex;align-items:center;gap:.7rem;margin:0 .45rem 2.5rem}.mark{width:2.75rem;height:2.75rem;display:grid;place-items:center;border:1px solid #bdaa75;border-radius:50%;color:var(--gold);font:2.35rem/1 Georgia,serif}.brand b{font:700 1.45rem var(--serif);letter-spacing:.11em}.brand small{display:block;font-size:.71rem;letter-spacing:.18em;color:#becbbd;margin-top:.16rem}
+nav{display:grid;gap:.3rem}.tab{position:relative;display:flex;align-items:center;gap:.8rem;padding:.75rem 1rem;border-radius:.5rem;text-align:left;font-weight:650;color:#d0dbcf;min-height:46px}.tab .icon{width:1.18rem;height:1.18rem}.tab:hover{background:#ffffff0c}.tab[aria-selected=true]{color:#fff5ce;background:#345347}.tab[aria-selected=true]:before{content:"";position:absolute;width:3px;left:0;top:26%;bottom:26%;background:var(--gold);border-radius:2px}
+.identity{margin-top:auto;border-top:1px solid #ffffff26;padding:.95rem .3rem 0;display:flex;align-items:center;gap:.7rem}.identity b{display:block}.identity small{color:#b4c5ba}.avatar{width:2.15rem;height:2.15rem;flex:none;display:inline-grid;place-items:center;border-radius:50%;font:700 1.05rem var(--serif);color:#2c4835;background:#d7e6d2}.t1{background:#ead9bd;color:#6d4b27}.t2{background:#d5e4e6;color:#36565c}.t3{background:#e7d6de;color:#6d4756}.t4{background:#dfdcee;color:#584d70}
+main{min-width:0;min-height:0;overflow:auto;scrollbar-gutter:stable}.pane{padding:clamp(1.1rem,2.5vw,2.5rem) clamp(1rem,3vw,3.8rem) 1.7rem;min-height:100%;display:flex;flex-direction:column;gap:1.1rem}
+.pane-head,.card-head,.line,.tool-row{display:flex;justify-content:space-between;align-items:center;gap:.7rem}.pane-head{min-height:3.25rem}.overline{color:var(--muted);font-size:.76rem;letter-spacing:.13em;font-weight:700}.pane h1{font:700 clamp(1.7rem,2.8vw,2.5rem)/1.25 var(--serif);letter-spacing:.035em}.head-status{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;justify-content:flex-end;font-size:.88rem;color:var(--muted)}.count-number{color:var(--pine);font-weight:750}
+.hero{position:relative;isolation:isolate;overflow:hidden;min-height:clamp(12.3rem,22vh,17rem);padding:clamp(1.1rem,2.15vw,2rem);display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:1rem;background:#25453f;color:#fff7df;border-radius:.95rem}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;z-index:-2}.hero:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#112c2bf0 0%,#15312dd9 24%,#19362f55 53%,transparent 78%)}.hero h2{font:700 clamp(2rem,4vw,3.6rem)/1.18 var(--serif);letter-spacing:.06em}.hero-label{font-size:.85rem;letter-spacing:.08em;color:#eee7c8;display:flex;align-items:center;gap:.4rem;margin-bottom:.4rem}.hero-bottom{display:flex;align-items:center;gap:1.1rem;flex-wrap:wrap}.timer{display:flex;align-items:baseline;gap:.6rem}.timer small{font-size:.8rem;color:#f2eacd}.timer strong{font:650 1.65rem/1 "IBM Plex Mono",Consolas,monospace;font-variant-numeric:tabular-nums}.hero .linkbtn{color:#fff6df;border-color:#ffffff6b;background:#142d286b}
+.linkbtn,.primary,.secondary{display:inline-flex;align-items:center;justify-content:center;gap:.35rem;border:1px solid var(--line);border-radius:.45rem;min-height:42px;padding:.42rem .8rem;font-weight:650;font-size:.9rem}.linkbtn .icon{width:.95rem;height:.95rem}.primary{background:var(--pine);color:#fff;border-color:var(--pine)}.secondary{background:var(--paper)}.linkbtn:hover,.secondary:hover{border-color:#658571}.primary:hover{background:#235340}
+.overview-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:.85rem;align-content:start}.card{min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:.8rem;padding:clamp(.85rem,1.55vw,1.45rem)}.card-head{margin-bottom:.75rem}.card-head h2,.section-title{display:flex;align-items:center;gap:.55rem;font:700 1.15rem/1.35 var(--serif)}.card-head h2 .icon{color:#537562;width:1.1rem}.card-head .linkbtn{border:none;color:#42624c;padding:.25rem;min-height:38px;font-size:.81rem}.card-head .linkbtn:hover{text-decoration:underline}
+.wide{grid-column:1/-1}.people-mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem}.mini-person{display:grid;justify-items:center;align-content:center;gap:.1rem;padding:.4rem .15rem;border:1px solid transparent;border-radius:.55rem;min-width:0}.mini-person b{font-size:.83rem}.mini-person small{font-size:.69rem;line-height:1.25;color:var(--muted)}.talking{background:#ecf4e8;border-color:#91ad8e}.talking .avatar{outline:2px solid #6c956c;outline-offset:2px}.fallen .avatar{color:#61685f;background:#e4e5de}.fallen b{color:#586258}
+.feed{display:grid;align-content:start}.message{display:flex;align-items:flex-start;gap:.65rem;padding:.63rem 0;overflow-wrap:anywhere}.message+.message{border-top:1px solid #e5e7dd}.msg-body{min-width:0;flex:1}.meta{display:flex;align-items:baseline;gap:.6rem}.meta b{font-size:.91rem}.meta small,.empty,.subtle{color:var(--muted)}.meta small{font-size:.74rem;font-variant-numeric:tabular-nums}.msg-body p{margin-top:.15rem}.compact .message{padding:.42rem 0}.compact .avatar{width:1.8rem;height:1.8rem;font-size:.87rem}.compact .msg-body p{font-size:.89rem}
+.claim-list li{display:grid;grid-template-columns:minmax(5rem,8rem) minmax(0,1fr);align-items:center;gap:.7rem;padding:.5rem 0;border-top:1px solid #e5e7dd}.claim-name{display:flex;align-items:center;gap:.5rem;font-weight:700;font-size:.89rem}.trail{display:flex;align-items:center;flex-wrap:wrap;gap:.22rem .38rem;line-height:1.7}.trail del{color:#647065;text-decoration-thickness:1.5px}.trail .arrow{font-size:.82rem;color:#677468}.current{color:#254a34;background:#e0edda;border-radius:.32rem;padding:.06rem .5rem;font-weight:700}.withdrawn{background:#eceae2;color:#57594e}.empty{font-size:.89rem}.tool-row{justify-content:flex-start;flex-wrap:wrap}.subtle{font-size:.87rem}
+.focus-card{flex:1;display:flex;flex-direction:column;gap:1.1rem}.stage-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(16rem,1fr);gap:.85rem;flex:1}.stage-layout .hero{min-height:22rem}.stage-layout .hero h2{font-size:clamp(2.7rem,5vw,5rem)}.stage-layout .timer strong{font-size:clamp(2rem,4vw,4rem)}.stage-layout .hero-bottom{display:grid;justify-items:start}.phase-option{width:100%;display:flex;align-items:center;justify-content:space-between;padding:1rem .9rem;min-height:54px;border:1px solid var(--line);border-radius:.5rem;text-align:left;background:#f4f5ec}.phase-option+.phase-option{margin-top:.45rem}.phase-option[aria-pressed=true]{background:#deebd8;border-color:#789674}.phase-option small{color:var(--muted)}.phase-option strong{display:flex;align-items:center;gap:.6rem}.phase-option[aria-pressed=true] small{color:#274d31}.stage-side{align-self:stretch}.stage-side p{margin:.65rem 0 1rem}
+.voice-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:minmax(7rem,1fr);gap:.65rem;flex:1}.voice-seat{border:1px solid var(--line);border-radius:.7rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.35rem;padding:.75rem}.voice-seat.talking{border-color:#7da77d}.voice-seat .avatar{width:clamp(2.6rem,4vw,4rem);height:clamp(2.6rem,4vw,4rem);font-size:1.5rem}.voice-seat small{color:var(--muted);font-size:.84rem}.voice-footer{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:1rem}.voice-footer button{touch-action:none;user-select:none;-webkit-user-select:none;min-height:48px}.voice-footer button[aria-pressed=true]{background:#46774b}
+.chat-pane{height:100%;min-height:0}.chat-surface{flex:1;min-height:0;display:flex;flex-direction:column}.chat-surface .feed{flex:1;min-height:0;overflow:auto;padding-right:.65rem}.chat-surface .message{padding:.9rem 0}.compose{display:flex;align-items:center;gap:.5rem;border-top:1px solid var(--line);padding-top:.8rem}.compose input,select{background:#fffefb;border:1px solid #b8c7b7;border-radius:.45rem;padding:.6rem .7rem;min-height:44px;font:inherit}.compose input{flex:1;min-width:0}.compose button{min-height:44px}
+.co-controls{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:1rem;margin-top:auto}.co-controls label{font-weight:700;font-size:.9rem}.co-heading{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;flex-wrap:wrap}.co-table-wrap{overflow:auto}.co-table{width:100%;border-collapse:collapse;text-align:left}.co-table th,.co-table td{padding:.7rem .55rem;border-bottom:1px solid var(--line);vertical-align:middle}.co-table thead th{font-size:.82rem;color:var(--muted);background:#f0f3ea}.co-table th[scope=row]{font-weight:650;white-space:nowrap}.event-step{display:inline-flex;align-items:center;gap:.25rem}.event-step small{font-size:.69rem;color:var(--muted)}.co-rows{display:grid;gap:.3rem}.co-table .muted{color:var(--muted);font-size:.86rem}
+@media(min-width:1700px){:root{font-size:clamp(16px,1vw,22px)}}
+@media(max-width:950px){.shell{grid-template-columns:8.3rem minmax(0,1fr)}.rail{padding:1rem .55rem}.brand{gap:.4rem;margin:.2rem 0 1.6rem}.brand b{font-size:1.02rem}.brand small{font-size:.59rem}.mark{width:2.2rem;height:2.2rem;font-size:1.8rem}.tab{padding:.7rem}.overview-grid{grid-template-columns:1fr 1fr}.stage-layout{grid-template-columns:1fr}.stage-layout .hero{min-height:16rem}}
+@media(max-width:680px){.shell{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}.rail{grid-row:2;padding:0 0 env(safe-area-inset-bottom);z-index:2}.brand,.identity{display:none}.rail nav{grid-template-columns:repeat(5,minmax(0,1fr));gap:0;padding:.2rem}.tab{display:grid;justify-items:center;align-content:center;gap:.05rem;padding:.25rem .1rem;font-size:.72rem;min-height:48px}.tab[aria-selected=true]:before{width:1.2rem;height:2px;top:0;left:calc(50% - .6rem)}main{grid-row:1;scrollbar-gutter:auto}.pane{padding:.8rem .75rem 1rem;gap:.7rem}.pane-head{min-height:2.75rem}.head-status{font-size:.77rem}.hero{min-height:11rem}.overview-grid{grid-template-columns:1fr;gap:.65rem}.wide{grid-column:auto}.voice-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(5.4rem,1fr)}.voice-seat{padding:.5rem;gap:.1rem}.voice-seat .avatar{width:2.25rem;height:2.25rem;font-size:1rem}.voice-footer{gap:.45rem}.voice-footer button{width:100%}.stage-layout .hero{min-height:14rem}.co-table th,.co-table td{padding:.65rem .2rem}.co-table th[scope=row]{font-size:.87rem}.claim-list li{grid-template-columns:4.5rem 1fr;gap:.35rem}.co-table .event-step{flex-wrap:wrap}.co-controls{gap:.4rem}.co-controls label{width:100%}.co-controls select{max-width:100%;flex:1}.timer strong{font-size:1.4rem}.chat-pane{min-height:0}.pane-head h1{font-size:1.6rem}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/></symbol>
+<symbol id="i-stage" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></symbol>
+<symbol id="i-voice" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4v-4H3V5a1 1 0 0 1 1-1Z"/><path d="M7 9h10M7 12h6"/></symbol>
+<symbol id="i-co" viewBox="0 0 24 24"><path d="M4 20h16M6 17V4c5-3 7 3 13 0v8c-6 3-8-3-13 0"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13m-6-6 6 6-6 6"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/></symbol>
+<symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2 20c0-4 3-6 7-6s7 2 7 6m0-15a3 3 0 0 1 0 6m2 4c3 0 4 2 4 5"/></symbol>
+</defs></svg>
+<div class="shell">
+<aside class="rail">
+<div class="brand"><span class="mark" aria-hidden="true">☾</span><div><b>月待ち村</b><small>ボイス人狼</small></div></div>
+<nav id="tabs" role="tablist" aria-label="ゲーム画面"></nav>
+<div class="identity"><span class="avatar">栞</span><div><b>栞</b><small>あなたの席</small></div></div>
+</aside>
+<main id="workspace">
+<section class="pane" id="view-all" role="tabpanel" aria-labelledby="tab-all">
+<div class="pane-head"><div><p class="overline">月待ち村 ／ 画面見本</p><h1>村の全体</h1></div><p class="head-status"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg>生存 <b class="count-number">6 / 8 人</b></p></div>
+<div class="hero"><canvas aria-hidden="true"></canvas><div><p class="hero-label">2日目</p><h2 data-phase-title>昼の議論</h2></div><div class="hero-bottom"><div class="timer"><small>残り時間</small><strong data-clock>02:18</strong></div><button class="linkbtn" data-open="stage">進行を開く <span aria-hidden="true">→</span></button></div></div>
+<div class="overview-grid">
+<section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg>通話</h2><button class="linkbtn" data-open="voice">通話を開く <span aria-hidden="true">→</span></button></div><ul class="people-mini" id="miniSeats"></ul></section>
+<section class="card"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>チャット</h2><button class="linkbtn" data-open="chat">チャットを開く <span aria-hidden="true">→</span></button></div><div class="feed compact" id="miniChat"></div></section>
+<section class="card wide"><div class="card-head"><h2><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表</h2><button class="linkbtn" data-open="co">CO表を開く <span aria-hidden="true">→</span></button></div><ul class="claim-list" id="miniClaims"></ul></section>
+</div></section>
+<section class="pane" id="view-stage" role="tabpanel" aria-labelledby="tab-stage" hidden>
+<div class="pane-head"><div><p class="overline">月待ち村 ／ 2日目</p><h1>進行</h1></div></div>
+<div class="stage-layout"><div class="hero"><canvas aria-hidden="true"></canvas><div><p class="hero-label">2日目</p><h2 data-phase-title>昼の議論</h2></div><div class="hero-bottom"><div class="timer"><small>残り時間</small><strong data-clock>02:18</strong></div><button id="playClock" class="linkbtn">タイマーを動かす</button></div></div>
+<section class="card stage-side"><h2 class="section-title">場面を試す</h2><p class="subtle">場面を選ぶと、ほかのタブの表示も切り替わります。</p><div id="stageOptions"></div></section></div></section>
+<section class="pane" id="view-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
+<div class="pane-head"><div><p class="overline">月待ち村 ／ 2日目</p><h1>通話</h1></div><p class="head-status" data-phase-title></p></div>
+<div class="card focus-card"><div class="card-head"><h2>村の通話席</h2><span class="subtle">生存 6 / 8 人</span></div><ul class="voice-grid" id="voiceSeats"></ul><div class="voice-footer"><button class="primary" id="ptt" aria-pressed="false">マイクをオンにする</button><p class="subtle" id="voiceHint"></p></div></div></section>
+<section class="pane chat-pane" id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
+<div class="pane-head"><div><p class="overline">月待ち村 ／ 2日目</p><h1>チャット</h1></div><p class="head-status" data-phase-title></p></div><div class="card chat-surface"><div class="card-head"><h2>村内チャット</h2><span class="subtle">画面内の見本</span></div><div class="feed" id="chatLog" role="log" aria-label="村内チャット"></div><form class="compose" id="chatForm"><label class="sr" for="chatInput">メッセージ</label><input id="chatInput" autocomplete="off" maxlength="160" placeholder="村のみんなにメッセージ"><button id="sendChat" class="primary">送信</button></form></div></section>
+<section class="pane" id="view-co" role="tabpanel" aria-labelledby="tab-co" hidden>
+<div class="pane-head"><div><p class="overline">月待ち村 ／ 2日目</p><h1>CO表</h1></div><p class="head-status" data-phase-title></p></div>
+<div class="card focus-card"><div class="co-heading"><h2 class="section-title">みんなが名乗った役職</h2><p class="subtle">左から宣言順。取り消し線は過去のCOです。</p></div>
+<div class="co-table-wrap"><table class="co-table"><thead><tr><th scope="col">参加者</th><th scope="col">COの履歴と現在の宣言</th></tr></thead><tbody id="coRows"></tbody></table></div>
+<form id="coForm" class="co-controls"><label for="roleChoice">栞（あなた）のCO</label><select id="roleChoice"></select><button id="claim" class="primary">COする</button><button id="retract" type="button" class="secondary">撤回する</button></form><p class="subtle" id="coHint" role="status"></p></div></section>
+</main></div>
+<script>
+'use strict';
+const tabs = [
+  ['all','全体','grid'], ['stage','進行','stage'], ['voice','通話','voice'],
+  ['chat','チャット','chat'], ['co','CO表','co'],
+];
+const people = [
+  {name:'栞', mark:'栞',tone:0}, {name:'和泉',mark:'泉',tone:1}, {name:'すい',mark:'水',tone:2},
+  {name:'小春',mark:'春',tone:3}, {name:'凪',mark:'凪',tone:2}, {name:'藍',mark:'藍',tone:4},
+  {name:'冬馬',mark:'冬',tone:0,out:true}, {name:'楓',mark:'楓',tone:1,out:true},
+];
+const histories = people.map(() => []);
+histories[1] = [{day:1,role:'占い師'}, {day:1,role:'霊能者'}, {day:2,role:'狩人'}];
+histories[2] = [{day:1,role:'占い師'}];
+histories[5] = [{day:1,role:'市民'}, {day:2,role:null}];
+const messages = [
+  {who:2,text:'昨日の占いは凪さんが白でした。',time:'09:02'},
+  {who:1,text:'昨日は役職を伏せたくて。今日は狩人として出ます。',time:'09:03'},
+  {who:3,text:'和泉さん、最初に占い師と名乗った理由をもう少し聞きたいです。',time:'09:04'},
+];
+const phases = [
+  {name:'昼の議論',short:'昼',hint:'話し合い',seconds:138},
+  {name:'夕方の投票',short:'夕方',hint:'投票',seconds:45},
+  {name:'夜の行動',short:'夜',hint:'役職の行動',seconds:45},
+];
+const roleNames = ["市民","人狼","占い師","霊能者","狩人","狂人","パン屋","妖狐","双子","猫又","怪盗","市長","狼憑き","罠師","逃亡者","賢者","赤ずきん","貴族","奴隷","呪われし者","独裁者","聖職者","暗殺者","わら人形","占い師の弟子","女王","巫女","魔女","番犬","長老","生霊","医者","人狼キラー","偽占い師","病人","饒舌な狩人","名探偵","プリンセス","新聞配達","ギャンブラー","イタコ","神父","家政婦","鉄の女","詩人","幸福の梟","狼憑きの狩人","貴族の息子","迷惑な狩人","二丁拳銃","ささやく双子","聖騎士","指導者","墓場の司祭","魔法少女","チキン","偽女王","マッチ売り","風来坊","光の使徒","狂信者","サイコ","饒舌な人狼","大狼","狼少年","妖術師","黒猫","ささやく狂人","強欲な人狼","賢狼","蘇る人狼","能ある人狼","一途な人狼","一匹狼","反逆の狂人","爆弾狂","呪狼","狼少女","新種の人狼","ギャンブル狂","心眼の人狼","ギャンブル狼","人狼王","窮地の人狼","悪徳政治家","人狼の末裔","黒い占い師","誘惑の狼信者","封魔の狼信者","女王騙り","闇の化身","背徳者","子狐","背信者","九尾の狐","饒舌な妖狐","ささやく背教者","変異狐","背徳の呪術師","狐憑き","ゾンビ","ゾンビマニア","囁くゾンビ博士","襲撃のゾンビ","恋人","キューピット","悪女","悪魔","サンタ","赤鼻のトナカイ","殉教者","てるてる坊主","ぶた男","コウモリ男","復讐者","天邪鬼","純愛者","酔っぱらい","疫病神","テレパシスト","ジキルとハイド","ねずみ娘","激愛女","銀色の影"];
+const $ = id => document.getElementById(id);
+const create = (tag,text,className) => {
+  const el=document.createElement(tag);
+  if (text !== undefined) el.textContent=text;
+  if (className) el.className=className;
+  return el;
+};
+const icons = name => {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const use=document.createElementNS(svg.namespaceURI,'use');
+  svg.classList.add('icon'); svg.setAttribute('aria-hidden','true');
+  use.setAttribute('href','#i-'+name); svg.append(use); return svg;
+};
+let active='all', phase=0, remaining=phases[0].seconds, deadline=0, speaking=false;
+function nav(id, focus=false) {
+  if (!tabs.some(([key])=>key===id)) return;
+  if (active==='voice' && active!==id) setSpeaking(false);
+  active=id;
+  for (const [key] of tabs) {
+    const selected=key===id, tab=$('tab-'+key);
+    tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+    $('view-'+key).hidden=!selected;
+  }
+  if (focus) $('tab-'+id).focus();
+  $('workspace').scrollTop=0;
+  if (id==='chat') $('chatLog').scrollTop=$('chatLog').scrollHeight;
+  paintVisibleScenes();
+}
+for (const [id,label,symbol] of tabs) {
+  const tab=create('button');tab.type='button';tab.id='tab-'+id;tab.className='tab';
+  tab.setAttribute('role','tab');tab.setAttribute('aria-controls','view-'+id);
+  tab.append(icons(symbol),create('span',label)); tab.onclick=()=>nav(id); $('tabs').append(tab);
+}
+$('tabs').onkeydown=e=>{
+  const n=tabs.findIndex(([id])=>id===active);
+  let index;
+  if (e.key==='Home') index=0;
+  else if (e.key==='End') index=tabs.length-1;
+  else if (['ArrowRight','ArrowDown'].includes(e.key)) index=(n+1)%tabs.length;
+  else if (['ArrowLeft','ArrowUp'].includes(e.key)) index=(n+tabs.length-1)%tabs.length;
+  else return;
+  e.preventDefault();nav(tabs[index][0],true);
+};
+document.querySelectorAll('[data-open]').forEach(btn=>btn.onclick=()=>nav(btn.dataset.open,true));
+function avatar(person) {
+  const el=create('span',person.mark,'avatar t'+person.tone);
+  el.setAttribute('aria-hidden','true');return el;
+}
+function drawSeats() {
+  for (const [id,compact] of [['miniSeats',true],['voiceSeats',false]]) {
+    const items=people.map((p,i)=>{
+      const talking=phase===0 && (speaking ? i===0 : i===3);
+      const status=p.out?'脱落':talking?'発言中':phase===0?'待機中':'休止中';
+      const row=create('li',undefined,(compact?'mini-person':'voice-seat')+(talking?' talking':'')+(p.out?' fallen':''));
+      row.append(avatar(p),create('b',p.name+(i===0?'（自分）':'')),create('small',status));
+      return row;
+    });
+    $(id).replaceChildren(...items);
+  }
+  $('ptt').disabled=phase!==0;
+  $('ptt').setAttribute('aria-pressed',String(speaking));
+  $('ptt').textContent=speaking?'マイクをオフにする':'マイクをオンにする';
+  $('voiceHint').textContent=phase===0?'見本では発言中の表示を試せます。マイクは使いません。':'この席の村全体への通話は休止中です。';
+}
+function setSpeaking(value) {
+  const next=value && active==='voice' && phase===0;
+  if (next!==speaking) {speaking=next;drawSeats();}
+}
+const ptt=$('ptt');
+ptt.onclick=()=>setSpeaking(!speaking);
+ptt.onkeydown=e=>{if(e.repeat && [' ','Enter'].includes(e.key))e.preventDefault();};
+window.addEventListener('blur',()=>setSpeaking(false));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)setSpeaking(false);});
+function messageRow(m) {
+  const person=people[m.who], row=create('div',undefined,'message'), body=create('div',undefined,'msg-body'), meta=create('div',undefined,'meta');
+  meta.append(create('b',person.name),create('small',m.time));
+  body.append(meta,create('p',m.text));row.append(avatar(person),body);return row;
+}
+function drawChat() {
+  for (const [id,compact] of [['miniChat',true],['chatLog',false]]) {
+    const feed=$(id);
+    if(phase===2) feed.replaceChildren(create('p','夜の間、村全体のチャットはお休みです。','empty'));
+    else feed.replaceChildren(...(compact?messages.slice(-3):messages).map(messageRow));
+  }
+  $('chatInput').disabled=$('sendChat').disabled=phase!==0;
+  $('chatInput').placeholder=phase===0?'村のみんなにメッセージ':'村全体の発言は昼に再開します';
+}
+$('chatForm').onsubmit=e=>{
+  e.preventDefault();
+  const field=$('chatInput'),text=field.value.trim();
+  if(!text || phase!==0)return;
+  messages.push({who:0,text,time:'2日目・昼'});
+  field.value='';drawChat();$('chatLog').scrollTop=$('chatLog').scrollHeight;field.focus();
+};
+function claimTrail(events,detailed) {
+  const span=create('span',undefined,'trail');
+  events.forEach((event,i)=>{
+    const current=i===events.length-1;
+    if(i) {const arrow=create('span','→','arrow');arrow.setAttribute('aria-hidden','true');span.append(arrow);}
+    const step=create('span',undefined,'event-step');
+    step.append(create('span',(i+1)+'回目、'+(current?'現在。':'過去。'),'sr'));
+    if(detailed) step.append(create('small',(i+1)+'回目・'+event.day+'日目'));
+    const name=event.role||'撤回';
+    step.append(create(current?'strong':event.role?'del':'span',name,current?'current'+(!event.role?' withdrawn':''):''));
+    span.append(step);
+  });
+  return span;
+}
+function drawClaims() {
+  const mini=[], rows=[];
+  people.forEach((person,i)=>{
+    const events=histories[i], tr=create('tr'), th=create('th',person.name+(i===0?'（自分）':'')), td=create('td');th.scope='row';
+    if(events.length) {
+      const li=create('li');
+      li.append(create('span',person.name+(i===0?'（自分）':''),'claim-name'),claimTrail(events,false));mini.push(li);
+      td.append(claimTrail(events,true));
+    } else td.append(create('span','未CO','muted'));
+    tr.append(th,td);rows.push(tr);
+  });
+  $('miniClaims').replaceChildren(...mini);$('coRows').replaceChildren(...rows);
+  const current=histories[0].at(-1)?.role;
+  $('retract').disabled=phase!==0 || !current;
+  $('roleChoice').disabled=phase!==0;
+  $('claim').disabled=phase!==0 || !$('roleChoice').value || current===$('roleChoice').value;
+}
+function addClaim(role) {
+  const events=histories[0];
+  if (phase!==0 || role===(events.at(-1)?.role??null)) return;
+  events.push({day:2,role});drawClaims();
+  $('coHint').textContent=role?'栞の現在のCOは「'+role+'」です。':'栞のCOを撤回しました。以前の宣言は履歴に残ります。';
+}
+$('roleChoice').append(new Option('役職を選ぶ',''));
+for (const name of roleNames) $('roleChoice').append(new Option(name,name));
+$('roleChoice').onchange=drawClaims;
+$('coForm').onsubmit=e=>{e.preventDefault();if($('roleChoice').value)addClaim($('roleChoice').value);};
+$('retract').onclick=()=>addClaim(null);
+function drawTime() {
+  if(deadline){remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));if(!remaining)deadline=0;}
+  const clock=String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0');
+  document.querySelectorAll('[data-clock]').forEach(el=>el.textContent=clock);
+  $('playClock').textContent=deadline?'タイマーを止める':remaining?'タイマーを動かす':'もう一度計る';
+}
+$('playClock').onclick=()=>{
+  if(deadline){drawTime();deadline=0;}
+  else {if(!remaining)remaining=phases[phase].seconds;deadline=Date.now()+remaining*1000;}
+  drawTime();
+};
+function choosePhase(index) {
+  speaking=false;phase=index;remaining=phases[index].seconds;deadline=0;
+  document.querySelectorAll('[data-phase-title]').forEach(el=>el.textContent=phases[index].name);
+  [...$('stageOptions').children].forEach((btn,i)=>{
+    btn.setAttribute('aria-pressed',String(i===phase));btn.lastChild.textContent=i===phase?'表示中':phases[i].hint;
+  });
+  $('coHint').textContent=phase===0?'名乗り直すと、前の役職に取り消し線が付きます。':'この場面ではCO履歴を確認できます。宣言と撤回は昼に行えます。';
+  drawSeats();drawChat();drawClaims();drawTime();paintVisibleScenes();
+}
+for (const [i,p] of phases.entries()) {
+  const btn=create('button',undefined,'phase-option');btn.type='button';
+  btn.append(create('strong',p.short+'　'+p.name),create('small',p.hint));
+  btn.onclick=()=>choosePhase(i);$('stageOptions').append(btn);
+}
+// Draw the village locally so the same document opens offline.
+function paintScene(canvas) {
+  const box=canvas.getBoundingClientRect(),w=Math.round(box.width),h=Math.round(box.height);
+  if (!w || !h) return;
+  const scale=Math.min(window.devicePixelRatio||1,2), key=[w,h,scale,phase].join('/');
+  if(canvas.dataset.paint===key)return;
+  const c=canvas.getContext('2d');if(!c)return;
+  canvas.dataset.paint=key;canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);c.scale(scale,scale);
+  let seed=421;const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  const palettes=[
+    ['#688a82','#d0cfa3','#efdbac','#869d8b','#5a8073','#385f54','#26483e','#183a32'],
+    ['#8e787b','#e1b18b','#ffdd9e','#a78a78','#846f65','#635e51','#484c41','#303c33'],
+    ['#172b3e','#597075','#eddcaa','#536774','#3c5563','#304a51','#213d43','#142d33'],
+  ];
+  const [top,horizon,light,far,mid,near,village,front]=palettes[phase];
+  const sky=c.createLinearGradient(0,0,0,h);sky.addColorStop(0,top);sky.addColorStop(.84,horizon);
+  c.fillStyle=sky;c.fillRect(0,0,w,h);
+  if(phase===2){for(let i=0;i<90;i++){c.fillStyle='rgba(252,241,210,'+(.25+rand()*.5)+')';c.fillRect(rand()*w,rand()*h*.64,1.3,1.3);}}
+  const sx=w*.77,sy=h*.31,r=Math.min(w*.055,h*.13);
+  const halo=c.createRadialGradient(sx,sy,r*.7,sx,sy,r*3.8);halo.addColorStop(0,'rgba(255,235,175,.24)');halo.addColorStop(1,'rgba(255,235,175,0)');
+  c.fillStyle=halo;c.fillRect(0,0,w,h);c.fillStyle=light;c.beginPath();c.arc(sx,sy,r,0,Math.PI*2);c.fill();
+  function ridge(base,variation,freq,color,offset) {
+    const y=x=>h*(base+variation*(.58*Math.sin(x/w*freq+offset)+.32*Math.sin(x/w*freq*2.35+offset)+.15*Math.cos(x/w*freq*5.1)));
+    c.fillStyle=color;c.beginPath();c.moveTo(0,h);for(let x=0;x<w+4;x+=3)c.lineTo(x,y(x));c.lineTo(w,h);c.closePath();c.fill();return y;
+  }
+  function pine(x,y,s,color){
+    c.fillStyle=color;c.beginPath();c.moveTo(x,y-s);
+    for(let i=1;i<=4;i++){const yy=y-s+i*s*.215;c.lineTo(x+s*.062*i,yy);if(i<4)c.lineTo(x+s*.032*i,yy-s*.055);}
+    c.lineTo(x+s*.018,y);c.lineTo(x-s*.018,y);
+    for(let i=4;i>=1;i--){const yy=y-s+i*s*.215;c.lineTo(x-s*.062*i,yy);if(i>1)c.lineTo(x-s*.032*(i-1),yy-s*.24);}
+    c.closePath();c.fill();
+  }
+  ridge(.55,.12,8,far,1.5);const wood=ridge(.66,.1,7.6,mid,2);
+  for(let i=0;i<w/4;i++){const x=rand()*w;pine(x,wood(x)+1,h*(.014+rand()*.045),mid);}
+  const hill=ridge(.79,.07,6.4,near,1.3);
+  for(let i=0;i<w/9;i++){const x=rand()*w;pine(x,hill(x)+1,h*(.025+rand()*.07),near);}
+  const ground=ridge(.89,.055,7.4,village,3.3);
+  for(let i=0;i<9;i++){
+    const x=w*(.45+i*.049+(rand()-.5)*.014),y=ground(x),s=Math.min(h*.16,w*.035)*(.64+rand()*.45);
+    c.fillStyle=village;c.fillRect(x-s*.48,y-s*.52,s,s*.6);
+    c.beginPath();c.moveTo(x-s*.64,y-s*.5);c.lineTo(x,y-s*1.07);c.lineTo(x+s*.63,y-s*.5);c.closePath();c.fill();
+    c.fillStyle=light;c.fillRect(x-s*.27,y-s*.37,s*.13,s*.16);c.fillRect(x+s*.16,y-s*.37,s*.13,s*.16);
+  }
+  const floor=ridge(.97,.045,5,front,2);
+  for(let i=0;i<15;i++){const x=w*(.88+rand()*.14);pine(x,floor(x)+1,h*(.10+rand()*.23),front);}
+  for(let i=0;i<w*h/42;i++){c.fillStyle=rand()>.5?'rgba(255,250,210,.041)':'rgba(12,26,22,.045)';c.fillRect(rand()*w,rand()*h,1,1);}
+}
+function paintVisibleScenes(){document.querySelectorAll('canvas').forEach(paintScene);}
+if('ResizeObserver' in window){const observer=new ResizeObserver(paintVisibleScenes);document.querySelectorAll('canvas').forEach(c=>observer.observe(c));}
+else window.addEventListener('resize',paintVisibleScenes);
+choosePhase(0);nav('all');setInterval(()=>{if(deadline)drawTime();},250);
+</script>
+</body>
+</html>

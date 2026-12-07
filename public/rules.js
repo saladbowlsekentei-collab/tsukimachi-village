@@ -2,6 +2,16 @@
 export const firstVictim = Object.freeze({id:0, name:'初日犠牲者（CPU）'});
 
 export const reportTitles = {seer:'占い結果', medium:'霊能結果'};
+export const reportMoment = (kind, day) => day == null ? '未記録' : day === 0 ? '初夜' : day + (kind === 'seer' ? '日目の夜' : '日目');
+export function villageChatPause(state) {
+  if (state.players.find(p => p.id === state.me)?.alive === false) return '脱落後は閲覧のみです';
+  if (state.phase === 'appeal' || state.phase === 'defense') return '自分の発言順になると送れます';
+  if (state.phase === 'night' || state.phase === 'opening') return '夜の間は閲覧のみです';
+  if (state.phase === 'vote') return '投票中は閲覧のみです';
+  return '今は閲覧のみです';
+}
+export const isChatDeclaration = message => message.kind === 'claim' || message.kind === 'report';
+export const isChatUuid = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 export const scanName = role => role==='妖術師' ? '妖術' : role==='賢者' ? '役職占い' : '占い';
 
 export const roles = {

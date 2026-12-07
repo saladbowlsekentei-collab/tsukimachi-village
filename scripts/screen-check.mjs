@@ -73,6 +73,10 @@ const init = key => {
         return;
       }
       if (msg.type === 'refresh') { sim.push(msg.refreshId); return; }
+      if (msg.type === 'join' && msg.code === 'ABC234') {
+        deliver(this, {type:'waiting', expiresAt:Date.now()+180_000});
+        return;
+      }
       if (msg.type === 'create' || msg.type === 'join') {
         if (msg.type === 'create') {
           sim.room = sim.game.newRoom('SIMUL8', msg.voiceEnabled, msg.capacity ? { capacity: msg.capacity } : {});
@@ -138,6 +142,81 @@ const overflow = page => page.evaluate(() => document.documentElement.scrollWidt
 const tab = (page, id) => page.click('#tab-' + id);
 const room = (page, fn, arg) => page.evaluate(fn, arg);
 
+for (const width of [390,1280]) {
+  const page=await open({width,height:800});
+  await page.click('#createTab'); await page.fill('#name','アオ'); await page.click('#enter');
+  await page.waitForSelector('#room:not([hidden])');
+  await room(page,async()=>{
+    const sim=window.__sim, r=sim.room;
+    await sim.add(['ユキ','レン','ハル','ナギ','スズ','ソラ','ヒナ','サクラ']);
+    const roles=['わら人形','独裁者','賢狼','名探偵','baker','新聞配達','citizen','seer','citizen'];
+    r.players.forEach((p,i)=>{p.role=roles[i];});
+    Object.assign(r,{phase:'day',day:1,turn:1,deadline:Date.now()+90000,customCounts:sim.rules.roleCounts(roles)});
+    sim.push();
+  });
+  await page.waitForFunction(()=>document.querySelector('#myRoleName').textContent==='わら人形');
+  const opening=page.context().waitForEvent('page');
+  await page.click('#openBroadcast');
+  const capture=await opening;
+  await capture.locator('.board-roster').waitFor();
+  await tab(page,'co'); await page.click('#reveal');
+  await room(page,()=>{
+    const sim=window.__sim,r=sim.room;
+    sim.game.act(r,r.players[1],{turn:r.turn,type:'power',ability:'edict',ids:[1]},Date.now());
+    sim.push();
+  });
+  const prompt=page.locator('.declaration-card[data-type=action]');
+  await prompt.waitFor();
+  check((await prompt.innerText()).includes('道連れを選ぶ') && await prompt.evaluate(e=>!!e.closest('dialog[open]')),
+    width+'px：役職説明を開いていても、わら人形本人に選択ボタンが出る');
+  await capture.locator('.declaration-card[data-type=roleEvent]').waitFor();
+  check((await text(capture,'.declaration-card[data-type=roleEvent]')).includes('ユキ が独裁者を宣言') &&
+    !await capture.locator('[data-type=action],[data-type=private]').count(),width+'px：配信には本物の独裁宣言が届く');
+  await room(page,()=>window.__sim.ws.onclose({code:1006}));
+  await page.waitForFunction(()=>window.__sim.sent.some(m=>m.type==='resume') && !!document.querySelector('[data-type=action]'));
+  check(!await page.locator('.declaration-card[data-type=private],.declaration-card[data-type=roleEvent]').count(),
+    width+'px：復帰すると未決定の追加行動だけが戻る');
+  await prompt.getByRole('button',{name:'行動を選ぶ'}).click();
+  const choice=page.locator('form[data-ability=revenge]');
+  await choice.locator('select').selectOption('9'); await choice.getByRole('button').click();
+  await capture.locator('.declaration-card[data-type=secondaryLoss]').waitFor();
+  check((await text(capture,'.declaration-card[data-type=secondaryLoss]')).includes('サクラ が道連れ') &&
+    !await prompt.count(),width+'px：選択後に道連れになった人が公開され、追加行動の通知が消える');
+  await room(page,()=>{const sim=window.__sim;sim.player=sim.room.players[2];sim.push();});
+  await page.waitForFunction(()=>document.querySelector('#myRoleName').textContent==='賢狼');
+  await room(page,()=>{
+    const sim=window.__sim,r=sim.room;
+    sim.game.act(r,sim.player,{turn:r.turn,type:'power',ability:'attack',ids:[7]},Date.now());
+    sim.finish();sim.push();
+  });
+  const own=page.locator('.declaration-card[data-type=private]').filter({hasText:'襲撃先 ソラ は市民です'});
+  await own.waitFor();
+  const published=capture.locator('.declaration-card[data-type=morning]');
+  await published.waitFor();
+  check((await own.innerText()).includes('自分だけ') && await own.count()===1 &&
+    (await published.innerText()).includes('パンが焼けました') && (await published.innerText()).includes('新聞：') &&
+    !(await capture.locator('body').innerText()).includes('襲撃先 ソラ は市民です'),
+    width+'px：同じ朝の新聞とパンは配信にも出て、賢狼の判定は本人に一度だけ出る');
+  await capture.evaluate(()=>{
+    window.shownReports=[];
+    new MutationObserver(records=>{
+      for(const record of records) for(const node of record.addedNodes) {
+        if(node.matches?.('.declaration-card[data-type=seer]')) window.shownReports.push(node.querySelector('strong').textContent);
+      }
+    }).observe(document.body,{subtree:true,childList:true});
+  });
+  await room(page,()=>{
+    const sim=window.__sim, r=sim.room, seer=r.players[7];
+    sim.game.act(r,seer,{turn:r.turn,type:'claim',role:'seer'},Date.now());
+    for(const result of ['black','white','white'])sim.game.act(r,seer,{turn:r.turn,type:'report',kind:'seer',target:2,result},Date.now());
+    sim.push();sim.push();
+  });
+  await capture.waitForFunction(()=>window.shownReports.length>=3);
+  check(JSON.stringify(await capture.evaluate(()=>window.shownReports))===JSON.stringify(['ユキ → 黒','ユキ → 白','ユキ → 白']),
+    width+'px：一度に届いたCOと3件の報告を、同文の再報告まで一件ずつ表示する');
+  await page.context().close();
+}
+
 // 配信者が2日目の途中で開いたウィンドウへ、参加画面から実際の BroadcastChannel で盤面を渡す。
 {
   const page = await open({width:1280,height:720});
@@ -153,7 +232,8 @@ const room = (page, fn, arg) => page.evaluate(fn, arg);
     act(players[0], 'preset', {preset:'custom',counts:{wolf:4,citizen:12,seer:1,medium:1,guard:1,traitor:1}});
     act(players[0], 'start'); act(players[0], 'cut');
     for (const [i, role] of ['seer','medium','guard','seer','medium'].entries()) act(players[i], 'claim', {role});
-    act(players[0], 'report', {kind:'seer',target:players[7].id,result:'white'});
+    act(players[0], 'report', {kind:'seer',target:players[7].id,result:'white',resultDay:0});
+    act(players[1], 'report', {kind:'medium',target:players[9].id,result:'white',resultDay:0});
     act(players[3], 'report', {kind:'seer',target:players[8].id,result:'black'});
     act(players[0], 'say', {text:'今日は占いの結果から話しましょう。'});
     r.day = 2;
@@ -163,8 +243,8 @@ const room = (page, fn, arg) => page.evaluate(fn, arg);
     }
     r.news.push({day:1,kind:'execution',text:'ハル が処刑されました。'}, {day:2,kind:'nightLoss',text:'アカネ が夜に倒れました。'});
     r.votes.push({day:1,runoff:false,result:'ハル が処刑されました。',rows:players.map(p=>({voter:p.id,target:players[9].id})),graveRows:[]});
-    act(players[1], 'report', {kind:'medium',target:players[9].id,result:'black'});
-    act(players[0], 'report', {kind:'seer',target:players[5].id,result:'white'});
+    act(players[1], 'report', {kind:'medium',target:players[9].id,result:'black',resultDay:1});
+    act(players[0], 'report', {kind:'seer',target:players[5].id,result:'white',resultDay:1});
     for (const [i, text] of ['昨夜の結果をお願いします。','ハルさんを調べました。','投票先も確認してみます。','ヒナさんは白でした。'].entries()) act(players[i], 'say', {text});
     sim.push();
   });
@@ -175,11 +255,20 @@ const room = (page, fn, arg) => page.evaluate(fn, arg);
   await capture.waitForSelector('.board-message');
   check(await text(capture, '.board-day') === '2日目' && await capture.locator('.board-seat').count() === 20 &&
     await text(capture, '.board-roster .board-caption span') === '全20人　／　生存 17人　脱落 3人', '2日目から配信を開くと20席の生存・脱落を表示する');
-  check(await text(capture, '.board-message:first-child p') === 'ヒナさんは白でした。' && await text(capture, '.board-message:last-child small') === '1日目',
-    '村全体のチャットが日付・発言者付きで新しい順に届く');
+  check(await text(capture, '.board-message:first-child p') === 'ヒナさんは白でした。' && (await text(capture, '.board-message:last-child')).includes('占い結果を報告　ヒナ → 白'),
+    '村内チャットの手入力と本人の結果報告が新しい順に届く');
   for (const [width,height] of [[1920,1080],[1280,720],[390,844]]) {
     await capture.setViewportSize({width,height});
     await page.setViewportSize({width,height});
+    await tab(page,'co');
+    const seerRows=page.getByRole('table',{name:'占い結果の公開履歴'}).locator('tbody tr');
+    const mediumRows=page.getByRole('table',{name:'霊能結果の公開履歴'}).locator('tbody tr');
+    check(await seerRows.count()===3 && await mediumRows.count()===2 &&
+      (await mediumRows.first().innerText()).includes('2日目に報告') && (await mediumRows.last().innerText()).includes('初夜'),
+      width+'px：占いと霊能の両方で以前の報告と当日の報告が一緒に読める');
+    await page.selectOption('#coDay','1');
+    check(await seerRows.count()===2 && await mediumRows.count()===1, width+'px：1日目のCO表には翌日公開した報告が混ざらない');
+    await page.selectOption('#coDay','2');
     for (const [screen, selector, target] of [['全体','#miniSeats',page],['通話','#voiceSeats',page],['配信','.board-seats',capture]]) {
       if (target === page) await tab(page, screen === '全体' ? 'all' : 'voice');
       const stamps = await target.locator(selector + ' .loss-stamp').evaluateAll(nodes => nodes.map(stamp=>{
@@ -240,6 +329,26 @@ const room = (page, fn, arg) => page.evaluate(fn, arg);
   await capture.waitForSelector('#broadcastBoard[data-phase="lobby"]');
   check(!await page.locator('#miniSeats .loss-stamp,#voiceSeats .loss-stamp').count() && !await capture.locator('.loss-stamp').count(), '再戦すると全体・通話・配信のスタンプが消える');
   check(!await capture.locator('.board-message,.board-history-row,.board-seat-claim').count(), '再戦の配信に前の村の発言・CO・報告が残らない');
+  const candidate = await room(page, () => {
+    const sim=window.__sim, r=sim.room;
+    sim.asHost({type:'preset',preset:'custom',counts:{wolf:4,市長:1,baker:1,citizen:14}});
+    sim.asHost({type:'moderation',...r.moderation,appeals:'off',showVotes:false});
+    sim.asHost({type:'start'});sim.asHost({type:'cut'});sim.asHost({type:'vote'});
+    const mayor=r.players.find(p=>p.role==='市長'), target=r.players.find(p=>p.role==='citizen');
+    sim.game.act(r,mayor,{type:'choose',target:target.id,turn:r.turn},Date.now());
+    sim.asHost({type:'cut'});return target.name;
+  });
+  await tab(page,'stage');
+  await page.locator('#voteRounds tbody tr').first().waitFor();
+  const headers=await page.locator('#voteRounds thead th').allTextContents();
+  const candidateRow=page.locator('#voteRounds tbody tr').filter({has:page.getByRole('rowheader',{name:candidate,exact:true})});
+  const count=await candidateRow.locator('td').innerText();
+  check(headers.join('・')==='候補・得票数' && count==='2票',
+    '非公開投票では参加者の投票表で市長の2票を候補の得票として読める',headers.join('・')+' / '+candidate+' '+count);
+  await capture.locator('#board-vote summary').click();
+  const tally=await capture.locator('#board-vote ul').innerText();
+  check(tally.includes(candidate+'　2票') && !tally.includes('→'),'配信の非公開投票表にも候補別の得票だけが出る');
+  check(await capture.locator('.board-message').filter({hasText:'パンが焼けました。'}).count()===1,'配信にもパンのシステム発言が一件届く');
   await page.context().close();
 }
 
@@ -288,11 +397,36 @@ for (const width of [1280, 390]) {
     };
   });
   await page.waitForFunction(() => window.__sim.senderReady() && document.querySelector('#mastPhase').textContent.includes('昼'));
+  check(await page.locator('#reveal.wolf-role').isVisible() && await text(page,'#myRoleName')==='人狼' &&
+    await page.locator('#myRoleIcon').getAttribute('href')==='#i-wolf', width+'px：人狼の席に狼の印と本人の役職名が見える');
+  await page.locator('#sayText').fill('どのタブでも書ける');
+  const wolfRoom=page.locator('#chatDock [data-room="pack"]'), villageRoom=page.locator('#chatDock [data-room="main"]');
+  await wolfRoom.click();
+  await page.locator('#privateText').fill('仲間にだけ見せる下書き');
+  await villageRoom.click();
+  check(await page.locator('#sayText').inputValue()==='どのタブでも書ける' && await villageRoom.getAttribute('aria-pressed')==='true',
+    width+'px：入力欄のボタンで村に戻ると、村宛の下書きだけが出る');
+  await wolfRoom.click();
+  check(await page.locator('#privateText').inputValue()==='仲間にだけ見せる下書き' && await page.locator('#sayForm').isHidden(),
+    width+'px：人狼を押すと仲間宛の下書きと送信ボタンに切り替わる');
+  await villageRoom.click();
+  for (const id of ['co','stage','voice','chat','all']) {
+    await tab(page,id);
+    const inView = await page.locator('#sayText').evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.top >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    });
+    check(inView && await page.locator('#sayText').inputValue() === 'どのタブでも書ける',
+      width+'pxの'+id+'で村内チャットの入力欄と下書きが見える');
+  }
+  await page.click('#sendChat');
+  await page.waitForFunction(() => document.querySelector('#sayText').value === '' && window.__sim.room.chat.at(-1)?.text === 'どのタブでも書ける');
   await tab(page,'all');
   const popup = page.context().waitForEvent('page');
   await page.click('#openBroadcast');
   const capture = await popup;
   await capture.locator('.board-roster').waitFor();
+  check(!await capture.locator('.role-banner').count(),width+'px：配信用の盤面には本人用の役職帯を出さない');
   await page.bringToFront();
   await tab(page,'co');
   await room(page, () => window.__sim.asHost({type:'say', text:'自分の発言'}));
@@ -319,6 +453,15 @@ for (const width of [1280, 390]) {
   check(await previewText.evaluate(clippedToOneLine), width+'px：160文字の村チャットでも通知本文は1行に収まる');
   await bubble.click();
   check(await page.locator('#chatFeed .msg-body p').last().textContent()===longPublic, width+'px：通知を押すと村チャットに160文字すべて表示される');
+  const original = page.locator('#chatFeed .message').last();
+  await original.locator('p').hover(); await page.mouse.down();
+  await page.waitForSelector('#chatFeed .reply-open'); await page.mouse.up();
+  await original.getByRole('button',{name:/返信/}).click();
+  check(await page.locator('#replyExcerpt').innerText()===longPublic, width+'px：長押しで返信を選ぶと元の発言が入力欄に付く');
+  await page.locator('#sayText').fill('この発言に返信'); await page.locator('#sendChat').click();
+  await page.locator('#chatFeed blockquote').waitFor();
+  check((await page.locator('#chatFeed blockquote').innerText()).includes(longPublic) && await page.locator('#replyBar').isHidden(),
+    width+'px：村に届いた返信に元の発言が付き、送信後に返信先が消える');
   await tab(page,'co');
   await room(page, () => window.__sim.say('ひとつ前の発言'));
   await bubble.waitFor();
@@ -382,15 +525,25 @@ for (const width of [1280, 390]) {
     for (const p of r.players.slice(0,2)) { p.alive=false; p.fx.cause='処刑'; }
     sim.push();
   });
-  await page.waitForFunction(()=>document.querySelector('#chatChannel').textContent === 'あの世チャット');
+  await page.waitForFunction(()=>!!document.querySelector('#chatPicker [data-room=afterlife]'));
   await room(page, () => window.__sim.whisper(null,'あの世の発言'));
   await bubble.waitFor();
-  check(await text(page,'#chatNoticeRoom') === 'あの世チャット' && await bubble.getAttribute('data-room') === 'main' &&
-    await bubble.getAttribute('data-tone') === 'afterlife',width+'px：夜の通常送信でも、届いたあの世の発言に正しい会話先が付く');
+  check(await text(page,'#chatNoticeRoom') === 'あの世' && await bubble.getAttribute('data-room') === 'afterlife' &&
+    await bubble.getAttribute('data-tone') === 'afterlife',width+'px：夜に届いたあの世の発言から専用の会話を開ける');
+  await bubble.click();
   await room(page, () => { const sim=window.__sim; sim.room.phase='day'; sim.room.turn++; sim.room.day++; sim.push(); });
+  await page.waitForFunction(()=>document.querySelector('#mastPhase').textContent.includes('昼'));
   await bubble.waitFor({state:'hidden'});
-  check(!(await page.locator('#chatFeed').textContent()).includes('あの世の発言') && !(await bubble.textContent()).includes('あの世の発言'),
-    width+'px：夜明けにあの世の履歴と通知が一緒に消える');
+  check(!(await page.locator('#chatFeed').textContent()).includes('あの世の発言') && (await page.locator('#privateFeed').innerText()).includes('あの世の発言'),
+    width+'px：夜明けをまたいでもあの世だけで発言を読み返せる');
+  check(await room(page, () => window.__sim.whisper('afterlife','昼の墓場')), width+'px：昼の墓場で暗号文を相手の端末に送る');
+  const ghostLine=page.locator('#privateFeed .message').filter({hasText:'昼の墓場'});
+  await ghostLine.click({button:'right'}); await ghostLine.locator('.reply-button').click();
+  check(await page.locator('#replyExcerpt').innerText()==='昼の墓場', width+'px：昼もあの世で返信先を選べる');
+  await room(page, () => {window.__sim.player.alive=true; window.__sim.push();});
+  await page.waitForFunction(()=>!document.querySelector('#chatPicker [data-room=afterlife]'));
+  check(await page.locator('#replyBar').isHidden() && !(await page.locator('#view-chat').textContent()).includes('昼の墓場') &&
+    !(await text(capture,'.game-board')).includes('昼の墓場'), width+'px：復活すると墓場の履歴と返信先が消え、配信にも出ない');
   await page.context().close();
 }
 
@@ -499,7 +652,7 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await page.waitForSelector('#roleGuideDialog[open]');
   const role = await room(page, () => window.__sim.rules.roles[window.__sim.player.role][0]);
   check((await text(page, '#roleGuideTitle')) === role && await page.locator('#roleStartTip').isVisible(), '始まると同時に、自分の役職（' + role + '）の説明がひらく');
-  check((await text(page, '#roleStartTip')).includes('夜の行動は「全体」で選べます'), 'はじめての人向けの一言が添えてある');
+  check((await text(page, '#roleStartTip')).includes('「自分の役職」からいつでも読み返せます'), 'はじめての人向けの一言が添えてある');
   await page.locator('#roleGuideDialog').screenshot({ path: OUT + label + '-5-役職.png' });
   await page.click('#closeRoleGuide');
   check(await page.locator('#myRoleName').isVisible() && await text(page, '#myRoleName') === role, '説明を閉じても、本人の役職名が見える');
@@ -558,11 +711,54 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
     return r.height >= 44 && r.top >= 0 && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===el;
   }), label + '：自分の番になると、スクロールせず全体のCOボタンを押せる');
   await page.screenshot({path:OUT + label + '-全体のCO.png'});
+  check(await page.locator('#speakerMic #mic').isVisible() && await page.locator('#mic').isEnabled() && await page.locator('#mic').getAttribute('aria-pressed') === 'false',
+    label+'：発言順が来た人は全体の発言帯でマイクを切り替えられ、押す前はマイクがオフ');
+  // Workletの読み込みはページの模擬通信を通らないため、入力の取得だけ無音トラックで置き換える。
+  await page.evaluate(async () => {
+    const {Voice} = await import('/audio.js');
+    const audio = new AudioContext();
+    Voice.prototype.enable = async function () {
+      this.stream = audio.createMediaStreamDestination().stream;
+      window.__testTrack = this.stream.getAudioTracks()[0];
+    };
+  });
+  const mic = page.locator('#mic');
+  const turnMicOn = async () => {
+    await mic.press('Space');
+    await page.waitForFunction(() => document.querySelector('#mic').getAttribute('aria-pressed') === 'true');
+  };
+  await turnMicOn();
+  check(await page.evaluate(() => window.__testTrack.readyState === 'live'), label+'：キーを離してもマイクはオン');
+  await tab(page,'stage');
+  check(await page.locator('#liveMicDock #mic').isVisible() && await mic.getAttribute('aria-pressed')==='true',
+    label+'：進行表を見ながら送話を続け、その場でマイクを切れる');
+  await mic.click();
+  check(await page.evaluate(() => window.__testTrack.readyState === 'ended'), label+'：もう一度押すとマイクを閉じる');
+  await tab(page,'all');
+  check(!await page.getByRole('button',{name:'文字で発言'}).count() && await page.locator('#sayText').isVisible() && await page.locator('#sayText').isEnabled(),
+    label+'：自分の番には全体の画面から直接村内チャットに書ける');
   check(true, '自分の番には「あなたの番です。一言だけでも大丈夫」と出る', await text(page, '#starterTip'));
+  await turnMicOn();
   await room(page, () => window.__sim.finish());
   await page.waitForFunction(() => window.__sim.room.phase === 'day');
   await page.waitForFunction(() => document.querySelector('#starterTip').textContent.includes('気になったことを一言どうぞ'));
   check(true, '話し合いに入ると「気になったことを一言どうぞ。声でも文字でも」と出る');
+  check(await page.locator('#speakerActions').isHidden() && await page.locator('#voiceMic #mic').count() === 1, label+'：発言順が終わると送話ボタンは通話席へ戻る');
+  check(await page.evaluate(() => window.__testTrack.readyState === 'ended'), label+'：オンのまま発言順が終われば送話を止める');
+  await room(page, () => window.__sim.asHost({type:'vote'}));
+  const choice = page.locator('#ballotChoices label').first(), confirm = page.locator('#confirmBallot');
+  await choice.click();
+  check(await confirm.isEnabled() && await confirm.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return (innerWidth > 680 || el.parentElement.id === 'ballotDock') && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === el;
+  }), label+'：候補を選ぶと、確定ボタンをその場で押せる');
+  await confirm.click();
+  await page.waitForFunction(() => document.querySelector('#confirmBallot').textContent.includes('投票済み'));
+  check(await confirm.isDisabled(), label+'：受付後に同じボタンで投票済みと分かる');
+  await page.locator('#ballotChoices label').nth(1).click();
+  check(await confirm.isEnabled() && !(await confirm.innerText()).includes('済み'), label+'：別の候補を選ぶと変更を確定できる');
+  await tab(page,'co');
+  check(await confirm.isHidden(), label+'：別タブには投票ボタンを残さない');
   await page.context().close();
 
   // 開始前に村主に席を外された時
@@ -701,7 +897,9 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
     await friends.locator('#workspace').evaluate(el => { el.scrollTop = el.scrollHeight; });
     const roleVisible = await friends.locator('#myRoleName').evaluate(el => {
       const box = el.getBoundingClientRect();
-      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
+      const banner = el.closest('button').getBoundingClientRect();
+      return banner.top === 0 && banner.bottom <= document.querySelector('#workspace').getBoundingClientRect().top + 1 &&
+        document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
     });
     check(roleVisible && await text(friends, '#myRoleName') === myRole, id + 'タブをスクロールしても自分の役職名が見える');
   }
@@ -715,6 +913,10 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await tab(friends, 'all');
   const wolfId = await asRole('wolf');
   const bite = friends.locator('form[data-ability="attack"]');
+  await bite.waitFor({state:'attached'});
+  const firstAttackTitle = await text(friends,'#actionTitle');
+  check(await bite.evaluate(form => form.closest('details')?.open === false) && firstAttackTitle.includes('襲撃は自動'), '人狼の初夜は自動襲撃が先に出て、任意の投票は閉じている', firstAttackTitle);
+  await friends.locator('#powers details summary').click();
   await bite.getByRole('button', {name:'初日犠牲者（CPU）'}).click();
   check(await bite.getByRole('button').count() === 1, '初夜に人狼が選べる噛み先はCPU一人だけ');
   const seerId = await room(friends, () => window.__sim.room.players.find(p => p.role === 'seer').id);
@@ -732,6 +934,10 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   check(await scan.count() === 0 && (await text(friends, '#readingTitle')) === '占い師の占い結果（自分だけ）' && (await text(friends, '#lastReading')).includes('人狼です（黒）') && (await text(friends, '#mastPhase')) === '初夜', '占った直後、初夜のまま「占い師の占い結果」に黒判定が出る');
   await tab(friends, 'chat');
   check(await friends.locator('#readingPanel').isVisible() && (await text(friends, '#lastReading')).includes('（黒）'), 'チャットを開いても自分の占い結果を読み返せる');
+  await friends.click('#reveal');
+  check((await text(friends,'#roleResultHistory')).includes('初夜　占い師の占い結果') && (await text(friends,'#roleResultHistory')).includes('（黒）'),
+    label+'：役職帯から自分に届いた占いの日時と判定が開く');
+  await friends.click('#closeRoleGuide');
   await asRole('medium');
   await friends.waitForFunction(() => document.querySelector('#readingTitle').textContent.includes('霊能結果'));
   check(!(await text(friends, '#lastReading')).includes('（黒）'), '霊能者の画面には占い師の結果が出ない');
@@ -741,7 +947,6 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   check((await text(friends, '#lastReading')).includes('占う相手を決定すると') && await scan.count() === 0, '盗んだ占い師には初夜の占い結果が移らず、昼にはまだ占えない');
   const mediumId = await asRole('medium');
   await tab(friends, 'co');
-  await friends.locator('.my-claim summary').click();
   check(await friends.locator('#reportForm').isHidden(), '役職を名乗る前は報告フォームを表示しない');
   const {citizen, wolf} = await room(friends, () => {
     const {players} = window.__sim.room;
@@ -751,12 +956,15 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
     }));
   });
   for (const [kind, target, result] of [['seer', wolf, 'black'], ['medium', citizen, 'white']]) {
+    await friends.click('#overviewClaimButton');
     await friends.selectOption('#claimRole', kind);
     await friends.click('#claimSubmit');
+    await friends.locator('#overviewClaimPanel').waitFor({state:'hidden'});
+    await friends.click('#reportButton');
     const submit = friends.getByRole('button', {name:kind === 'seer' ? '占い結果を報告' : '霊能結果を報告', exact:true});
     await submit.waitFor();
-    check(await friends.locator('#reportForm select').count() === 2 && await friends.locator('#reportForm button:visible').count() === 1
-      && !await friends.locator('#reportTarget option[value="' + mediumId + '"]').count(), '名乗った役職の報告では自分以外の相手と白黒だけ選べる（' + kind + '）');
+    check(await friends.locator('#reportForm select:visible').count() === 3 && await friends.locator('#reportForm button:visible').count() === 1
+      && !await friends.locator('#reportTarget option[value="' + mediumId + '"]').count(), '名乗った役職に合わせて日付・相手・白黒を選ぶ（' + kind + '）');
     await friends.selectOption('#reportTarget', String(target.id));
     await friends.selectOption('#reportResult', result);
     await submit.click();
@@ -770,10 +978,10 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
       check((await panel.locator('.earlier-co-results').innerText()).includes('占い結果 「' + wolf.name + 'さんは黒」'), '同じ日の名乗り直しでも、前の役職の報告は種類付きで読み返せる');
     }
   }
-  if (!await friends.locator('#reportArchive').evaluate(details => details.open)) await friends.click('#reportArchive summary');
-  await friends.waitForFunction(() => document.querySelectorAll('#reportList li').length === 2);
+  await friends.waitForFunction(() => document.querySelectorAll('#reportList tbody tr').length === 2);
   const reportSection = heading => friends.locator('#reportList section').filter({has:friends.getByRole('heading', {name:heading, exact:true})});
   const seerReports = await reportSection('占い結果の報告').innerText(), mediumReports = await reportSection('霊能結果の報告').innerText();
+  check(seerReports.includes('初夜') && mediumReports.includes('1日目に報告') && await friends.locator('#reportList table:visible').count()===2, '占いと霊能は判定時期・報告日・相手・白黒を折り畳まず一覧表示する');
   check(seerReports.includes(wolf.name) && !seerReports.includes(citizen.name) && mediumReports.includes(citizen.name) && !mediumReports.includes(wolf.name), '公開報告の履歴は報告した時点のCOに合わせて分かれる');
   const broadcast = await room(friends, async () => {
     const {room, player, game} = window.__sim;
@@ -880,6 +1088,15 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   const page = await open({ width: 390, height: 844 }, '/?v=ABC234#k=' + KEY);
   check(await pressed(page, 'joinTab') === 'true' && await page.locator('#entryForm').isVisible() && await page.locator('#villageBrowser').isHidden() && (await text(page, '#enter')) === '入村を申請する', '招待リンクで開くと、今までどおり「入村を申請する」画面になる');
   check((await page.inputValue('#code')).includes('ABC234'), '招待リンクが欄に入っている');
+  await page.fill('#name','ユズ');
+  await page.click('#enter');
+  await page.waitForFunction(() => !document.querySelector('#copyNumber').disabled);
+  await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.__copied=value;}}}));
+  await page.click('#copyNumber');
+  check((await text(page,'#waitingTitle')).includes('村主に送って') && (await text(page,'#waitingDeadline')).includes('承認期限は') &&
+    await page.evaluate(() => !!window.__copied && window.__copied === document.querySelector('#waitingNumber').textContent),
+    '友達の村では申請期限を表示し、ボタンは自分の確認番号だけをコピーする');
+  await page.click('#cancelRequest');
   await page.click('#findTab');
   check(await page.locator('#villageBrowser').isVisible() && await page.locator('#entryForm').isHidden(), '「村を探す」に切り替えられる');
   await page.context().close();
@@ -942,19 +1159,33 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
     'デモの朝、全体に発言を終えるボタンが一つだけある');
   const claimButton = game.locator('#overviewClaimButton'), editor = game.locator('#overviewClaimPanel');
   await claimButton.click();
-  check(await editor.locator('#claimRole').inputValue() === '' && await editor.locator('#claimSubmit').isDisabled(), '最初のCOは名乗る役職を自分で選ぶ');
+  check(await editor.locator('#claimRole').inputValue() === '' && await editor.locator('#claimSubmit').isDisabled() && await game.locator('#reportButton').isHidden(), '最初のCOは名乗る役職を自分で選ぶ');
   await editor.locator('#claimRole').selectOption('seer');
   check(await game.locator('#miniClaimsEmpty').isVisible(), '役職を選ぶだけでは村に公開されない');
   await editor.getByRole('button',{name:'占い師でCOする',exact:true}).click();
+  check((await game.locator('.declaration-card').first().innerText()).includes('占い師 CO'),'名乗りが村に公開された直後に役職のカードが出る');
+  await game.locator('#reportButton').click();
+  check(await editor.locator('#claimForm').isHidden(), '報告するボタンは報告欄だけを開く');
   await editor.locator('#reportTarget').selectOption('2');
   await editor.locator('#reportSubmit').click();
+  const freshReport = game.locator('.declaration-card[data-type=seer]').first();
+  check((await freshReport.innerText()).includes('アオが占い結果を報告') && (await freshReport.locator('strong').innerText()).includes('ユキ → 白'),
+    '公開報告のカードには投稿者・相手・申告した白黒を表示する');
   check((await claimButton.innerText()).includes('占い師でCO中') && (await editor.locator('#overviewLastReport').innerText()).includes('ユキさんは白'), '全体で占い師COと白報告が完結し、公開した内容が読める');
+  await claimButton.click();
   await editor.locator('#claimRole').selectOption('wolf');
   await editor.getByRole('button',{name:'人狼でCOする',exact:true}).click();
-  check((await claimButton.innerText()).includes('人狼でCO中') && !await editor.locator('#reportForm').isVisible(), '全体から別の役職へ名乗り直せる');
+  check((await claimButton.innerText()).includes('人狼でCO中') && await game.locator('#reportButton').isHidden(), '報告のない役職に名乗り直すと報告ボタンが消える');
+  check(await game.locator('#myRoleName').innerText()==='占い師' && !await game.locator('#reveal.wolf-role').count(),
+    '人狼でCOしても自分の役職帯には占い師と表示される');
+  await claimButton.click();
   await editor.locator('#retractClaim').click();
   await game.locator('#tab-stage').click();
   check((await game.locator('#journalEvents').innerText()).includes('アオ：CO撤回'), '全体からのCO撤回も進行記録に載る');
+  await game.locator('#composerHistory').click();
+  const declarations = await game.locator('#chatFeed .chat-declaration .msg-body > p').allTextContents();
+  check(declarations.at(-1)==='COを撤回' && declarations.some(line=>line.includes('占い結果を報告　ユキ → 白')) &&
+    await game.locator('#chatHeading').innerText()==='村内チャット','公開したCO・結果・撤回を入力欄の履歴から読み返せる');
   await game.locator('#tab-all').click();
   await claimButton.click();
   await game.locator('#finishMySpeech').click();
@@ -966,6 +1197,8 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
     await game.locator('#miniSeats [data-seat="6"] .loss-stamp').innerText() === '吊られ', 'デモでもユキの噛まれとナギの吊られが席に出る');
   await game.locator('#tab-stage').click();
   await game.locator('#journalDay').selectOption('1');
+  check(await game.locator('#lossNotice').isVisible() && (await game.locator('#lossNotice').innerText()).includes('ユキさんが人狼に噛まれました。'),
+    '過去の進行表を見ていても、いま公表された夜明けの結果はその場で読める');
   const entries = game.locator('#journalEvents');
   const diary = await entries.innerText();
   check(diary.includes('ナギ が処刑') && diary.includes('レン は人狼です（黒）') && diary.includes('アオ：占い師 CO'),
@@ -978,8 +1211,7 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
   await claimButton.click();
   check(await editor.locator('#claimRole').isEnabled(), '過去のCO表を読んだ後も全体で今日のCOができる');
   await game.locator('#tab-co').click();
-  await game.locator('#tableClaim summary').click();
-  check(await game.locator('#coDay').inputValue() === '1' && await game.locator('#tableClaim #claimRole').isDisabled(), 'CO表に戻ると開いていた日が保たれ、過去の日は閲覧のみ');
+  check(await game.locator('#coDay').inputValue() === '1' && await game.locator('#tableClaim #overviewClaimButton').isDisabled(), 'CO表に戻ると開いていた日が保たれ、過去の日は閲覧のみ');
   await game.locator('#tab-stage').click();
   await page.selectOption('#seat','7');
   await game.locator('#journalDay').selectOption('1');
@@ -987,8 +1219,102 @@ for (const [label, viewport] of [['スマホ', { width: 390, height: 844 }], ['P
     'デモで市民の席に切り替えると占い師の判定は出ない');
   await page.click('#route button[value="4"]');
   await game.locator('#confirmBallot').waitFor();
+  check(await game.locator('#sayText').isVisible() && await game.locator('#sayText').isDisabled() &&
+    (await game.locator('#composerStatus').innerText()).includes('投票中'),'投票中も入力欄と送れない理由が見える');
   check(await game.locator('#view-all #ballotChoices').isVisible(), 'デモの夕方は全体で投票する');
   check(!await claimButton.isVisible(), '投票の時間は全体のCOボタンを閉じる');
+  await page.click('#nav-catalog');
+  for (const [role, line] of [['パン屋','パンが焼けました。'],['チキン','チキンの鳴き声が響きました。'],['新聞配達','新聞：'],['新種の人狼','新種の人狼の気配があります。']]) {
+    await page.fill('#search',role);
+    await page.click('#catalog-try');
+    await game.locator('#tab-all').waitFor();
+    check(await game.locator('#morningNotice').isHidden(),role+'の初夜には翌朝の知らせを先に出さない');
+    await page.getByRole('button',{name:'夜を終えて朝へ →',exact:true}).click();
+    await game.locator('#morningLines li').filter({hasText:line}).waitFor();
+    check(await game.locator('#lossNotice').isVisible(),role+'の初日の知らせとCPUの犠牲を同時に確認できる');
+    await game.locator('#tab-chat').click();
+    check(await game.locator('#morningNotice').isVisible(),role+'の朝の知らせをチャットの画面でも読める');
+    const post=game.locator('#chatFeed .morning-message').filter({hasText:line});
+    check(await post.count()===1 && await post.isVisible() && (await post.locator('.meta b').innerText())==='朝のお知らせ',
+      role+'の朝の知らせが村内チャット履歴にシステム発言として一件残る');
+    await game.locator('#tab-stage').click();
+    check((await entries.innerText()).includes(line),role+'の知らせは1日目の進行記録に残る');
+    await page.click('#next');
+  }
+  await context.close();
+}
+for (const [device,width,height] of [['スマホ',320,640],['PC',1280,800]]) {
+  const context=await browser.newContext({viewport:{width,height},offline:true});
+  const page=await context.newPage();
+  page.on('pageerror', e=>problems.push(device+'詳細見本 '+e.message));
+  await page.goto(new URL('../mockups/月待ち村の'+device+'用詳細見本.html',import.meta.url).href);
+  const field=page.locator('#message');
+  const chapter=async (index,seat)=>{
+    await page.click('#openDemo');
+    await page.selectOption('#chapter',String(index));
+    await page.selectOption('#seat',String(seat));
+    await page.getByRole('button',{name:'この設定で見る',exact:true}).click();
+  };
+  for (const [index,seat,reason] of [[0,1,''],[2,2,'自分の発言順'],[3,1,''],[4,1,'投票中'],[7,1,'夜の間'],[10,1,'']]) {
+    await chapter(index,seat);
+    const fits=await field.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.width>0 && r.top>=0 && r.bottom<=innerHeight && document.documentElement.scrollWidth<=innerWidth;
+    });
+    check(fits && await field.isDisabled()===!!reason && (await text(page,'#chatReadOnly')).includes(reason),
+      device+'詳細見本の場面'+index+'で入力欄・送信可否・表示幅が正しい');
+  }
+  await chapter(2,1);
+  check((await text(page,'#myRole .role-preview')).includes('ユキ') && (await text(page,'#myRole .role-detail-label')).includes('1件'),
+    device+'詳細見本で、朝の役職帯に初夜の占い結果が残る');
+  await field.fill('進行中のメッセージ'); await field.press('Enter');
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const claim=button('COする'), report=button('報告する');
+  check(await claim.isVisible() && await report.isHidden() && await button('文字で発言').isHidden(), device+'詳細見本の発言順ではCO前は「COする」だけが出る');
+  await claim.click(); await page.selectOption('#claimRole','seer'); await button('この役職でCOする').click();
+  const left=await claim.boundingBox(), right=await report.boundingBox();
+  check(left && right && left.y===right.y && left.x+left.width<=right.x, device+'詳細見本でCO後に「報告する」が右隣に出る');
+  check(left?.height>=44 && right?.height>=44, device+'詳細見本のCOと報告は両方とも44px以上で押せる');
+  await page.waitForFunction(()=>!document.querySelector('.declaration-card'));
+  await page.screenshot({path:OUT+device+'-詳細見本の発言.png'});
+  await report.click(); await page.selectOption('#reportTarget','2'); await page.selectOption('#reportResult','black'); await button('村に結果を報告する').click();
+  await claim.click(); await button('COを撤回する').click();
+  check(await report.isHidden(), device+'詳細見本はCO撤回で報告ボタンを閉じる');
+  await page.click('#openChat');
+  const tail=(await page.locator('#feed .message p').allTextContents()).slice(-4);
+  check(JSON.stringify(tail)===JSON.stringify(['進行中のメッセージ','占い師 CO','占い結果を報告　ユキ → 黒','COを撤回']),
+    device+'詳細見本の村内チャットに手入力・CO・黒報告・撤回が一度ずつ順番に載る');
+  await chapter(3,5);
+  check(await page.locator('#myRole.wolf-role').isVisible() && await text(page,'#myRoleName')==='人狼',device+'詳細見本の人狼の席は役職名が最初から見える');
+  await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+  check(await page.locator('#myRoleName').evaluate(el=>{
+    const b=el.getBoundingClientRect();
+    return b.top>=0 && b.top<80 && document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===el;
+  }),device+'詳細見本はスクロールしても役職が上部に見える');
+  await page.click('#myRole');
+  check(await text(page,'#detailTitle')==='あなたは人狼',device+'詳細見本の役職帯から人狼の説明が開く');
+  await page.click('#detail [data-close]');
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:OUT+device+'-人狼の役職.png'});
+  const wolfRoom=page.locator('#destination [data-room="pack"]'), villageRoom=page.locator('#destination [data-room="main"]');
+  await field.fill('村への下書き'); await wolfRoom.click(); await field.fill('仲間への下書き');
+  await villageRoom.click();
+  check(await field.inputValue()==='村への下書き' && await villageRoom.getAttribute('aria-pressed')==='true', device+'詳細見本で村にワンタップで戻ると村宛の下書きが戻る');
+  await wolfRoom.click();
+  check(await field.inputValue()==='仲間への下書き', device+'詳細見本で人狼を押すと仲間宛の下書きが戻る');
+  const wolfBox=await wolfRoom.boundingBox(), villageBox=await villageRoom.boundingBox();
+  check(wolfBox?.height>=44 && villageBox?.height>=44 && wolfBox.y===villageBox.y, device+'詳細見本の送信先が横並びで各44px以上ある');
+  await chapter(7,5); await field.fill('人狼だけの相談'); await field.press('Enter'); await villageRoom.click();
+  check(await field.isDisabled() && !(await text(page,'#feed')).includes('人狼だけの相談') && (await text(page,'#feed')).includes('占い結果を報告'),
+    device+'詳細見本の夜は仲間に書けて、村内チャットには公開履歴だけが残る');
+  await page.click('#openDemo'); await button('護衛成功の夜明けを見る').click();
+  const shield=page.locator('#lossNotice[data-tone=guard]');
+  check(await shield.isVisible() && (await shield.innerText()).includes('狩人の護衛が人狼の襲撃を防ぎました。') &&
+    !(await shield.innerText()).includes('ユキ'),device+'詳細見本に名前を伏せた護衛成功の盾が出る');
+  await shield.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(animation=>animation.finished)));
+  await page.screenshot({path:OUT+device+'-護衛成功.png'});
+  await page.click('#myRole');
+  check((await text(page,'#detail .role-result-history')).includes('護衛先：ユキ。'),device+'詳細見本の狩人は朝も自分の護衛先を確認できる');
   await context.close();
 }
 await browser.close();

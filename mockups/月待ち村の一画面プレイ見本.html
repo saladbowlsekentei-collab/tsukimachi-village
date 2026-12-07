@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f5ed">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="data:,">
+<title>月待ち村｜一画面で遊ぶ見本</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink:#233b38; --muted:#54695f; --paper:#fffdf7; --ground:#f5f3e9; --line:#d9ddd0;
+  --forest:#245549; --soft:#e5eee4; --copper:#985a38;
+  --serif:"Hedvig Letters Serif","Yu Mincho","Hiragino Mincho ProN","Noto Serif CJK JP",serif;
+  background:var(--ground); color:var(--ink);
+  font:16px/1.55 "Inter","Yu Gothic UI","Hiragino Kaku Gothic ProN",Meiryo,sans-serif;
+}
+* { box-sizing:border-box }
+body,h1,h2,h3,p,ol,fieldset { margin:0 }
+body { min-height:100vh }
+button,input,select { font:inherit; color:inherit }
+button,select,summary,label:has(input[type=radio]) { cursor:pointer }
+button { border:0; background:transparent }
+button:disabled { cursor:default }
+:focus-visible { outline:3px solid #98602e; outline-offset:3px }
+[hidden] { display:none !important }
+.sr { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+.wrap { width:min(1080px,calc(100% - 64px)); margin-inline:auto }
+.icon { width:21px; height:21px; flex:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+.bar,.identity,.brand,.mast-inner,.clock,.eyebrow,.action,.section-heading,.entry-head,.record-link,.sample,.reference-head,.choice,.button-row,.speaker { display:flex; align-items:center }
+.bar,.mast-inner,.reference-head,.entry-head { justify-content:space-between }
+.bar { min-height:72px; gap:16px }
+.brand { font:700 1.45rem/1.15 var(--serif); gap:10px; letter-spacing:.1em; white-space:nowrap }
+.seal { display:grid; place-items:center; height:37px; width:37px; background:#193f39; border-radius:13px; color:#f0ce93 }
+.seal .icon { width:26px; height:26px; stroke-width:1.55 }
+.identity { gap:8px; font-size:.9rem }
+.avatar { display:inline-grid; place-items:center; height:29px; width:29px; flex:none; border-radius:50%; background:#e3e7df; color:#3e544b; font-family:var(--serif); font-weight:bold }
+.avatar.yui { background:#f4e1cc; color:#795033 }
+.avatar.sora { background:#dfe9ef; color:#36596d }
+.avatar.haru { background:#e3ead6; color:#4b5e3b }
+.avatar.nagi { background:#e9e2eb; color:#68526c }
+.mast { position:relative; isolation:isolate; overflow:hidden; background:#315348; color:#fff9e9 }
+.mast canvas,.mast::after { position:absolute; inset:0; width:100%; height:100%; z-index:-1; pointer-events:none }
+.mast canvas { z-index:-2 }
+.mast::after { content:""; background:linear-gradient(90deg,#112e2bf5 0%,#19342dc2 34%,#1b302716 73%,#172e2560 100%) }
+.mast-inner { min-height:150px; gap:16px; padding-block:22px }
+.scene-label { display:flex; align-items:center; gap:6px; color:#f3e3be; font-size:.83rem; font-weight:650 }
+h1 { font:650 clamp(1.8rem,3vw,2.75rem)/1.3 var(--serif); margin:.25rem 0 0; letter-spacing:.055em }
+.clock { flex-direction:column; align-items:flex-end; color:#fff9e9; padding:7px 12px; border-radius:9px; background:#20342dd9 }
+.clock small { font-size:.72rem }
+.clock strong { font:600 1.4rem/1.25 ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums }
+.layout { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(255px,1fr); gap:24px; align-items:start; margin-block:26px }
+.column { display:grid; gap:18px; min-width:0 }
+.turn,.journal,.reference { background:var(--paper); border:1px solid var(--line); border-radius:16px }
+.turn { border-top:3px solid var(--forest); padding:clamp(20px,2.7vw,32px); box-shadow:0 5px 18px #25352d09 }
+.turn[data-kind=vote] { border-top-color:var(--copper) }
+.turn[data-kind=night] { border-top-color:#4c6177 }
+.eyebrow { gap:9px; color:var(--forest); font-size:.86rem; font-weight:700 }
+.eyebrow::before { content:""; width:9px; height:9px; border-radius:50%; background:currentColor }
+.turn[data-kind=vote] .eyebrow { color:#8b4d2e }
+.turn[data-kind=night] .eyebrow { color:#495d74 }
+h2 { font:650 clamp(1.4rem,2.5vw,2.15rem)/1.42 var(--serif); overflow-wrap:anywhere }
+.turn h2 { margin:8px 0 5px }
+.hint { font-size:.93rem; color:var(--muted) }
+.controls { margin-top:20px }
+.button-row { flex-wrap:wrap; gap:8px }
+.action { justify-content:center; gap:8px; min-height:46px; padding:9px 16px; border:1px solid #bdcbbd; background:var(--paper); border-radius:9px; font-weight:650 }
+.action:hover:not(:disabled),.choice:hover { background:#eff2e8 }
+.action.primary { background:var(--forest); border-color:var(--forest); color:white }
+.action.primary:hover:not(:disabled),.action.primary:active:not(:disabled) { background:#193f35 }
+.action.primary:disabled { background:#e3e7dc; border-color:#d6ddcf; color:#556557 }
+.action.quiet { border-color:transparent; font-size:.9rem; text-decoration:underline; text-underline-offset:4px }
+.action[aria-pressed=true] { background:#723e29 !important }
+#toggleMic { touch-action:manipulation; user-select:none; -webkit-user-select:none }
+.speech-form { margin-top:14px }
+.speech-form label { display:block; font-size:.88rem; font-weight:650; margin-bottom:5px }
+.input-row { display:flex; gap:7px }
+.input-row input { flex:1; min-width:0; width:100%; padding:9px 11px; background:white; border:1px solid #aebcac; border-radius:8px; font-size:1rem }
+.small-note { color:var(--muted); font-size:.8rem; margin-top:8px }
+.speaker { gap:8px; flex-wrap:wrap; color:var(--muted); border-top:1px solid var(--line); margin-top:20px; padding-top:12px; min-height:45px; font-size:.85rem }
+.speaker button { margin-left:auto }
+.choices { display:grid; grid-template-columns:1fr 1fr; gap:8px; border:0; padding:0 0 12px; min-width:0 }
+.choice { gap:8px; min-height:45px; border:1px solid var(--line); background:#fafaf3; padding:7px 10px; border-radius:9px; font-weight:650 }
+.choice input { width:16px; height:16px; margin:0 0 0 auto; accent-color:var(--forest); order:1 }
+.choice:has(:checked) { border-color:var(--forest); background:var(--soft); box-shadow:inset 0 0 0 1px var(--forest) }
+#vote { width:100% }
+.journal,.reference { padding:20px 22px }
+.section-heading { gap:8px; margin-bottom:12px }
+.section-heading h2,.reference-head h2 { font-size:1.22rem }
+.history { list-style:none; padding:0 }
+.history li { display:grid; grid-template-columns:29px 1fr; align-items:start; gap:10px; padding:10px 0; border-top:1px solid var(--line); overflow-wrap:anywhere }
+.history li:last-child { padding-bottom:0 }
+.history li p { font-size:.9rem; margin-top:2px }
+.entry-head { gap:8px; font-size:.84rem }
+.entry-head small { color:var(--muted); white-space:nowrap }
+.reference-head { gap:8px; margin-bottom:4px }
+.reference-head .section-heading { margin:0 }
+.reference .hint { font-size:.82rem }
+.claims { margin-top:17px }
+.claim { padding:12px 0; border-top:1px solid var(--line) }
+.claim:last-child { padding-bottom:0 }
+.claim strong { display:block; margin:4px 0 }
+.claim p { color:#41564c; font-size:.89rem }
+.claim small { color:var(--muted) }
+.role { font-size:.82rem; font-weight:650; color:#46594e }
+.sample { border-top:1px solid var(--line); justify-content:flex-start; flex-wrap:wrap; gap:6px 14px; padding:12px 0 22px; color:var(--muted); font-size:.84rem }
+.sample label { display:flex; align-items:center; gap:7px }
+.sample select { border:1px solid #c8d1c4; border-radius:7px; background:var(--paper); min-height:44px; padding:4px 7px; font-size:1rem }
+.sample span { margin-left:auto }
+.mobile-tools,#sheetClose { display:none }
+dialog { width:min(94vw,420px); padding:0; border:0; border-radius:16px; color:var(--ink); background:var(--paper); max-height:85dvh; overflow:auto }
+dialog::backdrop { background:#182c2b70 }
+@media (max-width:760px) {
+  .wrap { width:calc(100% - 32px) }
+  .layout { grid-template-columns:minmax(0,1fr); margin-block:15px; gap:0 }
+  #side { display:none }
+  .bar { min-height:54px }
+  .brand { font-size:1.17rem }
+  .seal { height:29px; width:29px; border-radius:9px }
+  .seal .icon { width:21px; height:21px }
+  .mast-inner { min-height:98px; padding-block:12px }
+  h1 { font-size:1.65rem }
+  .turn,.journal { padding:17px; border-radius:13px }
+  .controls { margin-top:14px }
+  .column { gap:12px }
+  .speaker { margin-top:12px; padding-top:6px }
+  .mobile-tools { display:block; position:sticky; bottom:0; background:var(--paper); border-top:1px solid var(--line); padding:4px 16px calc(4px + env(safe-area-inset-bottom)); z-index:2 }
+  .record-link { width:100%; min-height:45px; justify-content:center; gap:10px; font-weight:650 }
+  #sheetClose { display:block; padding:6px 10px; min-height:44px; font-size:.9rem; text-decoration:underline; text-underline-offset:4px }
+  dialog { margin:auto 0 0; width:100%; max-width:none; border-radius:18px 18px 0 0; padding-bottom:env(safe-area-inset-bottom) }
+  dialog .reference { border:0; border-radius:0; padding:16px 22px 24px }
+  .sample { gap:4px 12px; padding-bottom:12px }
+  .sample span { margin:2px 0 0; flex-basis:100% }
+}
+@media (max-width:360px) {
+  .wrap { width:calc(100% - 20px) }
+  .turn,.journal { padding:14px }
+  .action { padding-inline:10px }
+}
+</style>
+</head>
+<body>
+<svg hidden aria-hidden="true">
+<symbol id="i-voice" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4v-4H3V5a1 1 0 0 1 1-1Z"/><path d="M7 9h10M7 12h6"/></symbol>
+<symbol id="i-co" viewBox="0 0 24 24"><path d="M4 20h16M6 17V4c5-3 7 3 13 0v8c-6 3-8-3-13 0"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.7 14.6A8 8 0 0 1 9.4 4.3a8 8 0 1 0 10.3 10.3Z"></path></symbol>
+<symbol id="i-sunset" viewBox="0 0 24 24"><path d="M3 17h18M5 20h14M7 14a5 5 0 0 1 10 0M12 3v3M4.5 8l2 1.5M19.5 8l-2 1.5"></path></symbol>
+</svg>
+<header class="wrap bar">
+  <div class="brand"><span class="seal"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></span>月待ち村</div>
+  <p class="identity"><span class="avatar" aria-hidden="true">ミ</span>ミオ（あなた）</p>
+</header>
+<section class="mast" aria-labelledby="sceneTitle">
+  <canvas id="landscape" aria-hidden="true"></canvas>
+  <div class="wrap mast-inner">
+    <div><p class="scene-label"><svg class="icon" aria-hidden="true"><use id="phaseIcon" href="#i-sun"/></svg><span id="sceneLabel">2日目の昼 · 生存5人</span></p><h1 id="sceneTitle">アピールタイム</h1></div>
+    <div class="clock"><small>残り時間</small><strong id="clock">0:30</strong></div>
+  </div>
+</section>
+<main class="wrap layout">
+  <div class="column">
+    <section class="turn" id="turn" aria-labelledby="task">
+      <p class="eyebrow" id="whoseTurn">あなたの番</p>
+      <h2 id="task" tabindex="-1">みんなに一言どうぞ</h2>
+      <p class="hint" id="hint">村の全員に届きます。</p>
+      <div class="controls" id="speechControls">
+        <div class="button-row" id="speechButtons">
+          <button class="action primary" id="toggleMic" type="button" aria-pressed="false" aria-describedby="micNote"><svg class="icon" aria-hidden="true"><use href="#i-voice"/></svg><span>マイクをオンにする</span></button>
+          <button class="action" id="typeInstead" type="button" aria-expanded="false" aria-controls="textForm">文字で発言</button>
+        </div>
+        <p id="micNote" class="small-note">見本ではボタンの反応を試せます。音声の録音・送信はありません。</p>
+        <form class="speech-form" id="textForm" hidden>
+          <label for="speechText">村のみんなへの発言</label>
+          <div class="input-row"><input id="speechText" type="text" maxlength="160" placeholder="気になったことを一言" autocomplete="off" required><button class="action primary" id="sendText" disabled>送信</button></div>
+        </form>
+        <p class="small-note" id="sentNotice" role="status" hidden>村内チャットに追加しました。</p>
+        <div class="speaker"><span id="speechOrder">あなたが最後の発言者です</span><button type="button" class="action quiet" id="finishSpeech">発言を終える →</button></div>
+      </div>
+      <div class="controls" id="ballotControls" hidden>
+        <fieldset class="choices" id="choices"><legend class="sr">投票する相手</legend></fieldset>
+        <button type="button" class="action primary" id="vote" disabled>投票先を選んでください</button>
+        <div class="button-row" id="afterVote" hidden>
+          <button type="button" class="action" id="changeVote">投票先を変更</button>
+          <button type="button" class="action quiet" id="advanceNight">見本を夜に進める →</button>
+        </div>
+      </div>
+      <div class="controls" id="waitControls" hidden><button type="button" class="action" id="advance"></button></div>
+    </section>
+    <section class="journal" aria-labelledby="logTitle">
+      <div class="section-heading"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><h2 id="logTitle">村内チャット</h2></div>
+      <ol class="history" id="history"></ol>
+    </section>
+  </div>
+  <aside id="side" aria-label="推理の資料">
+    <section class="reference" id="reference" aria-labelledby="refTitle">
+      <div class="reference-head"><div class="section-heading"><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg><h2 id="refTitle">CO表</h2></div><button id="sheetClose" type="button">閉じる</button></div>
+      <p class="hint">みんなが名乗った役職と、その人の報告です。</p>
+      <div class="claims">
+        <div class="claim"><span class="role">占い師</span><strong>ユイ</strong><p>「ハルを占ったら、人狼ではなかったよ」</p><small>2日目の報告</small></div>
+        <div class="claim"><span class="role">霊能者</span><strong>ソラ</strong><p>「昨日の投票で脱落した人は、人狼ではなかった」</p><small>2日目の報告</small></div>
+        <div class="claim"><span class="role">まだ名乗っていない人</span><p>ハル、ナギ、ミオ（あなた）</p></div>
+      </div>
+    </section>
+  </aside>
+</main>
+<footer class="wrap sample" aria-label="見本の設定">
+  <label for="demoPhase">見本の場面<select id="demoPhase"><option value="listen">昼・聞く</option><option value="speak" selected>昼・話す</option><option value="discussion">昼・自由討論</option><option value="vote">夕方・投票</option><option value="night">夜・待つ</option></select></label>
+  <label for="demoMode">会話<select id="demoMode"><option value="voice">ボイスあり</option><option value="text">文字のみ</option></select></label>
+  <span>時間は手動で進みます。</span>
+</footer>
+<div class="mobile-tools"><button class="record-link" id="openRef" type="button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表を見る</button></div>
+<dialog id="refDialog" aria-labelledby="refTitle"></dialog>
+<script>
+// Landscape from public/village.js, embedded so the demo also opens offline.
+const STAGE_PALETTES = {
+  day: ['#688a82','#d0cfa3','#efdbac','#869d8b','#5a8073','#385f54','#26483e','#183a32'],
+  evening: ['#8e787b','#e1b18b','#ffdd9e','#a78a78','#846f65','#635e51','#484c41','#303c33'],
+  night: ['#172b3e','#597075','#eddcaa','#536774','#3c5563','#304a51','#213d43','#142d33'],
+  lobby: ['#1c363c','#7d8f86','#f1dfb0','#4f6866','#375451','#274542','#1c3735','#132928'],
+};
+
+function paintHeroScene(canvas, mood = 'day') {
+  const box = canvas.getBoundingClientRect();
+  const w = Math.round(box.width), h = Math.round(box.height);
+  if (!w || !h) return;
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  const paletteKey = Object.hasOwn(STAGE_PALETTES, mood) ? mood : 'day';
+  const key = [w, h, scale, paletteKey].join('/');
+  if (canvas.dataset.paint === key) return;
+  const c = canvas.getContext('2d');
+  if (!c) return;
+  canvas.dataset.paint = key;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  c.scale(scale, scale);
+
+  let seed = 421;
+  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const [top, horizon, light, far, mid, near, village, front] = STAGE_PALETTES[paletteKey];
+
+  const sky = c.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, top);
+  sky.addColorStop(0.84, horizon);
+  c.fillStyle = sky;
+  c.fillRect(0, 0, w, h);
+
+  if (paletteKey === 'night' || paletteKey === 'lobby') {
+    const stars = paletteKey === 'night' ? 90 : 45;
+    for (let i = 0; i < stars; i++) {
+      c.fillStyle = 'rgba(252,241,210,' + (0.25 + rand() * 0.5) + ')';
+      c.fillRect(rand() * w, rand() * h * 0.64, 1.3, 1.3);
+    }
+  }
+
+  const sx = w * 0.77, sy = h * 0.31, r = Math.min(w * 0.055, h * 0.13);
+  const halo = c.createRadialGradient(sx, sy, r * 0.7, sx, sy, r * 3.8);
+  halo.addColorStop(0, 'rgba(255,235,175,.24)');
+  halo.addColorStop(1, 'rgba(255,235,175,0)');
+  c.fillStyle = halo;
+  c.fillRect(0, 0, w, h);
+  c.fillStyle = light;
+  c.beginPath();
+  c.arc(sx, sy, r, 0, Math.PI * 2);
+  c.fill();
+
+  function ridge(base, variation, freq, color, offset) {
+    const y = x => h * (base + variation * (0.58 * Math.sin(x / w * freq + offset) + 0.32 * Math.sin(x / w * freq * 2.35 + offset) + 0.15 * Math.cos(x / w * freq * 5.1)));
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(0, h);
+    for (let x = 0; x < w + 4; x += 3) c.lineTo(x, y(x));
+    c.lineTo(w, h);
+    c.closePath();
+    c.fill();
+    return y;
+  }
+
+  function pine(x, y, s, color) {
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(x, y - s);
+    for (let i = 1; i <= 4; i++) {
+      const yy = y - s + i * s * 0.215;
+      c.lineTo(x + s * 0.062 * i, yy);
+      if (i < 4) c.lineTo(x + s * 0.032 * i, yy - s * 0.055);
+    }
+    c.lineTo(x + s * 0.018, y);
+    c.lineTo(x - s * 0.018, y);
+    for (let i = 4; i >= 1; i--) {
+      const yy = y - s + i * s * 0.215;
+      c.lineTo(x - s * 0.062 * i, yy);
+      if (i > 1) c.lineTo(x - s * 0.032 * (i - 1), yy - s * 0.24);
+    }
+    c.closePath();
+    c.fill();
+  }
+
+  ridge(0.55, 0.12, 8, far, 1.5);
+  const wood = ridge(0.66, 0.1, 7.6, mid, 2);
+  for (let i = 0; i < w / 4; i++) {
+    const x = rand() * w;
+    pine(x, wood(x) + 1, h * (0.014 + rand() * 0.045), mid);
+  }
+  const hill = ridge(0.79, 0.07, 6.4, near, 1.3);
+  for (let i = 0; i < w / 9; i++) {
+    const x = rand() * w;
+    pine(x, hill(x) + 1, h * (0.025 + rand() * 0.07), near);
+  }
+  const ground = ridge(0.89, 0.055, 7.4, village, 3.3);
+  for (let i = 0; i < 9; i++) {
+    const x = w * (0.45 + i * 0.049 + (rand() - 0.5) * 0.014);
+    const y = ground(x);
+    const s = Math.min(h * 0.16, w * 0.035) * (0.64 + rand() * 0.45);
+    c.fillStyle = village;
+    c.fillRect(x - s * 0.48, y - s * 0.52, s, s * 0.6);
+    c.beginPath();
+    c.moveTo(x - s * 0.64, y - s * 0.5);
+    c.lineTo(x, y - s * 1.07);
+    c.lineTo(x + s * 0.63, y - s * 0.5);
+    c.closePath();
+    c.fill();
+    c.fillStyle = light;
+    c.fillRect(x - s * 0.27, y - s * 0.37, s * 0.13, s * 0.16);
+    c.fillRect(x + s * 0.16, y - s * 0.37, s * 0.13, s * 0.16);
+  }
+  const floor = ridge(0.97, 0.045, 5, front, 2);
+  for (let i = 0; i < 15; i++) {
+    const x = w * (0.88 + rand() * 0.14);
+    pine(x, floor(x) + 1, h * (0.10 + rand() * 0.23), front);
+  }
+  for (let i = 0; i < w * h / 42; i++) {
+    c.fillStyle = rand() > 0.5 ? 'rgba(255,250,210,.041)' : 'rgba(12,26,22,.045)';
+    c.fillRect(rand() * w, rand() * h, 1, 1);
+  }
+}
+
+</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const people = [
+  {name:'ユイ', color:'yui'}, {name:'ソラ', color:'sora'},
+  {name:'ハル', color:'haru'}, {name:'ナギ', color:'nagi'}
+];
+const scenes = {
+  listen: {title:'アピールタイム', daypart:'昼', mood:'day', icon:'sun', time:'0:24'},
+  speak: {title:'アピールタイム', daypart:'昼', mood:'day', icon:'sun', time:'0:30'},
+  discussion: {title:'自由討論', daypart:'昼', mood:'day', icon:'sun', time:'1:00'},
+  vote: {title:'夕方の投票', daypart:'夕方', mood:'evening', icon:'sunset', time:'0:48'},
+  night: {title:'村の夜', daypart:'夜', mood:'night', icon:'moon', time:'1:12'}
+};
+const messages = [
+  {name:'ユイ', text:'ハルを占ったら、人狼ではなかったよ。'},
+  {name:'ソラ', text:'昨日の投票で脱落した人は、人狼ではなかった。'}
+];
+let phase = 'speak';
+let accepted = '', draft = '', choosing = true;
+let micOn = false, voiceInput = false;
+const mic = byId('toggleMic');
+const mobile = matchMedia('(max-width:760px)');
+
+function avatar(name) {
+  const el = document.createElement('span');
+  const player = people.find(person => person.name === name);
+  el.className = 'avatar' + (player ? ' ' + player.color : '');
+  el.textContent = name[0];
+  el.setAttribute('aria-hidden','true');
+  return el;
+}
+function renderHistory() {
+  byId('history').replaceChildren(...messages.map(({name,text}) => {
+    const row = document.createElement('li'), body = document.createElement('div');
+    const header = document.createElement('div'), who = document.createElement('b');
+    const when = document.createElement('small'), message = document.createElement('p');
+    header.className = 'entry-head';
+    who.textContent = name === 'ミオ' ? 'ミオ（あなた）' : name;
+    when.textContent = '2日目・昼';
+    message.textContent = text;
+    header.append(who,when); body.append(header,message); row.append(avatar(name),body);
+    return row;
+  }));
+}
+for (const {name} of people) {
+  const row = document.createElement('label'), radio = document.createElement('input');
+  row.className = 'choice'; radio.type = 'radio'; radio.name = 'target'; radio.value = name;
+  radio.addEventListener('change', () => { draft = name; renderBallot(); });
+  row.append(avatar(name),document.createTextNode(name),radio);
+  byId('choices').append(row);
+}
+function renderBallot() {
+  for (const radio of byId('choices').querySelectorAll('input')) radio.checked = radio.value === draft;
+  byId('choices').hidden = !choosing; byId('vote').hidden = !choosing; byId('afterVote').hidden = choosing;
+  byId('vote').disabled = !draft;
+  byId('vote').textContent = draft ? draft + 'さんに投票する' : '投票先を選んでください';
+  byId('whoseTurn').textContent = accepted && !choosing ? '投票済み' : 'あなたの番';
+  byId('task').textContent = accepted && !choosing ? accepted + 'さんに投票しました' : '誰に投票しますか？';
+  byId('hint').textContent = accepted ? (choosing ? '現在の投票先は' + accepted + 'さんです。' : 'ほかの人の投票を待っています。開票までは変更できます。') : '候補を選んで、名前を確認して投票してください。';
+}
+function setMic(on) {
+  micOn = on;
+  mic.setAttribute('aria-pressed',String(on));
+  mic.querySelector('span').textContent = on ? 'マイクをオフにする' : 'マイクをオンにする';
+}
+function canSpeak() { return phase === 'speak' || phase === 'discussion'; }
+// Keep the source of truth in the capture pipeline, including a pending permission request.
+function bindMicToggle(button, isActive, start, stop) {
+  let revision = 0, pressRevision = 0;
+  function turnOff() {
+    revision++;
+    if (!isActive()) return false;
+    stop(false);
+    return true;
+  }
+  button.addEventListener('pointerdown', () => { pressRevision = revision; });
+  button.addEventListener('click', event => {
+    // A press begun for an old audience must not open the mic for a new one.
+    if (button.disabled || document.hidden || (event.detail > 0 && pressRevision !== revision)) return;
+    if (isActive()) stop(true);
+    else start();
+  });
+  button.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (!event.repeat) button.click();
+  });
+  window.addEventListener('blur', turnOff);
+  window.addEventListener('pagehide', turnOff);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) turnOff(); });
+  return turnOff;
+}
+
+const turnMicOff = bindMicToggle(mic,()=>micOn,()=>{ if (canSpeak() && byId('demoMode').value === 'voice') setMic(true); },()=>setMic(false));
+
+function renderSpeech() {
+  const textOnly = byId('demoMode').value === 'text';
+  byId('speechButtons').hidden = byId('micNote').hidden = textOnly;
+  byId('textForm').hidden = !textOnly && !voiceInput;
+  byId('typeInstead').setAttribute('aria-expanded',String(voiceInput));
+  byId('sendText').disabled = !byId('speechText').value.trim();
+}
+byId('typeInstead').onclick = () => {
+  voiceInput = !voiceInput; renderSpeech();
+  if (voiceInput) byId('speechText').focus();
+};
+byId('speechText').oninput = () => { byId('sentNotice').hidden = true; renderSpeech(); };
+byId('textForm').onsubmit = event => {
+  event.preventDefault();
+  const text = byId('speechText').value.trim();
+  if (!text || !canSpeak()) return;
+  messages.push({name:'ミオ',text}); byId('speechText').value = '';
+  renderHistory(); renderSpeech(); byId('sentNotice').hidden = false;
+};
+byId('demoMode').onchange = () => { turnMicOff(); voiceInput = false; renderSpeech(); };
+
+function setPhase(next, focusTask = true) {
+  turnMicOff();
+  phase = next;
+  const view = scenes[phase];
+  byId('demoPhase').value = phase;
+  byId('sceneTitle').textContent = view.title;
+  byId('sceneLabel').textContent = '2日目の' + view.daypart + ' · 生存' + (phase === 'night' ? 4 : 5) + '人';
+  byId('phaseIcon').setAttribute('href','#i-' + view.icon);
+  byId('clock').textContent = view.time; byId('turn').dataset.kind = phase;
+  byId('speechControls').hidden = !canSpeak();
+  byId('sentNotice').hidden = true;
+  byId('ballotControls').hidden = phase !== 'vote';
+  byId('waitControls').hidden = phase !== 'listen' && phase !== 'night';
+  byId('logTitle').textContent = canSpeak() || phase === 'listen' ? '村内チャット' : '昼の発言';
+  if (phase === 'vote') renderBallot();
+  else if (phase === 'night') {
+    byId('whoseTurn').textContent = 'あなたは市民';
+    byId('task').textContent = '朝を待ちましょう';
+    byId('hint').textContent = '今夜、あなたが選ぶことはありません。';
+    byId('advance').textContent = 'もう一度、昼から試す';
+  } else if (phase === 'listen') {
+    byId('whoseTurn').textContent = '次はあなたの番';
+    byId('task').textContent = 'ソラさんが発言中です';
+    byId('hint').textContent = 'ソラさんが終わったら、同じ場所で発言できます。';
+    byId('advance').textContent = '見本を自分の番に進める →';
+  } else {
+    const discussion = phase === 'discussion';
+    byId('whoseTurn').textContent = discussion ? '全員が話せます' : 'あなたの番';
+    byId('task').textContent = discussion ? '気になることを聞いてみよう' : 'みんなに一言どうぞ';
+    byId('speechOrder').textContent = discussion ? '次は夕方の投票です' : 'あなたが最後の発言者です';
+    byId('finishSpeech').textContent = discussion ? '見本を投票に進める →' : '発言を終える →';
+    byId('hint').textContent = '村の全員に届きます。'; renderSpeech();
+  }
+  paintHeroScene(byId('landscape'),view.mood);
+  if (focusTask) byId('task').focus();
+}
+byId('demoPhase').onchange = event => setPhase(event.target.value);
+byId('finishSpeech').onclick = () => setPhase(phase === 'discussion' ? 'vote' : 'discussion');
+byId('vote').onclick = () => {
+  if (phase !== 'vote' || !draft) return;
+  accepted = draft; choosing = false; renderBallot(); byId('task').focus();
+};
+byId('changeVote').onclick = () => {
+  choosing = true; draft = accepted; renderBallot(); byId('choices').querySelector('input:checked').focus();
+};
+byId('advanceNight').onclick = () => setPhase('night');
+byId('advance').onclick = () => {
+  if (phase === 'listen') { setPhase('speak'); return; }
+  accepted = draft = ''; choosing = true; voiceInput = false; messages.splice(2);
+  byId('speechText').value = ''; renderHistory(); setPhase('listen');
+};
+
+// One CO reference moves between the desktop column and the mobile sheet.
+const sheet = byId('refDialog'), reference = byId('reference');
+function placeReference() {
+  if (!mobile.matches && sheet.open) sheet.close();
+  (mobile.matches ? sheet : byId('side')).append(reference);
+}
+byId('openRef').onclick = () => { turnMicOff(); sheet.showModal(); byId('sheetClose').focus(); };
+byId('sheetClose').onclick = () => sheet.close();
+sheet.onclick = event => { if (event.target === sheet) sheet.close(); };
+mobile.addEventListener('change',placeReference);
+new ResizeObserver(() => paintHeroScene(byId('landscape'),scenes[phase].mood)).observe(byId('landscape'));
+placeReference(); renderHistory(); setPhase('speak',false);
+</script>
+</body>
+</html>

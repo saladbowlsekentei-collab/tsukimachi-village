@@ -14,6 +14,9 @@ import { VOICE_LINES } from './public/voice.js';
 
 const assets = new Map(Object.entries({
   '/': ['index.html','text/html'], '/app.js': ['app.js','text/javascript'], '/style.css': ['style.css','text/css'],
+  '/bulletin.css': ['bulletin.css','text/css'], '/play-controls.css': ['play-controls.css','text/css'],
+  '/declarations.js': ['declarations.js','text/javascript'],
+  '/role-results.js': ['role-results.js','text/javascript'],
   '/broadcast': ['broadcast.html','text/html'], '/broadcast.js': ['broadcast.js','text/javascript'], '/board.js': ['board.js','text/javascript'],
   '/audio.js': ['audio.js','text/javascript'], '/sfx.js': ['sfx.js','text/javascript'], '/mic.js': ['mic.js','text/javascript'],
   '/voice.js': ['voice.js','text/javascript'],
@@ -21,7 +24,7 @@ const assets = new Map(Object.entries({
   '/role-guide.js': ['role-guide.js','text/javascript'],
   '/secure.js': ['secure.js','text/javascript'], '/seat.js': ['seat.js','text/javascript'],
   '/private-call.js': ['private-call.js','text/javascript'],
-  '/push-to-talk.js': ['push-to-talk.js','text/javascript'],
+  '/mic-toggle.js': ['mic-toggle.js','text/javascript'],
   '/captions.js': ['captions.js','text/javascript'],
   '/speech-license.txt': ['speech-license.txt','text/plain'],
   '/speech/worker.js': ['../node_modules/@lichess-org/vosk-browser/dist/vosk.worker.js','text/javascript'],
@@ -206,10 +209,11 @@ export function attachVillageSessions(wss) {
       clearTimeout(authTimer);
       waiting = {room:r,id};
       r.joinRequests.set(id,request);
+      const approvalWindow = 180_000;
       waitTimer = setTimeout(() => {
         request.reject('入村申請の時間が切れました。もう一度申請してください。'); updateHost(r);
-      }, 180_000);
-      send(ws,{type:'waiting'});
+      }, approvalWindow);
+      send(ws,{type:'waiting',expiresAt:Date.now()+approvalWindow});
       updateHost(r);
     }
     send(ws,{type:'challenge',nonce});

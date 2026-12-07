@@ -10,6 +10,7 @@ export class Voice {
   }
   async listen() {
     if (!this.context || this.context.state === 'closed') {
+      this.flush();
       this.context = new AudioContext();
       this.worklet = null;
       this.context.onstatechange = this.onChange;

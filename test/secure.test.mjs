@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {runInNewContext} from 'node:vm';
 import {newEndpoint,newSecret,newIdentity,header,sealFrame,openFrame,HEADER,PART,PACK_CHAT_VERSION,privateChatVersions,safetyNumber} from '../public/secure.js';
-import {audienceChanged} from '../public/private-call.js';
-import {bindPushToTalk} from '../public/push-to-talk.js';
+import {audienceChanged, PrivateCall} from '../public/private-call.js';
+import {bindMicToggle} from '../public/mic-toggle.js';
 import {Voice} from '../public/audio.js';
 import {LocalCaptions} from '../public/captions.js';
 
@@ -43,27 +45,30 @@ test('speaking consent expires when a listener joins, returns, changes device or
   assert(!audienceChanged(night,{...night,players:players.slice(0,2)}));
 });
 
-test('a held pointer or key must be pressed again after release, blur, audience changes or hiding',t=>{
+test('microphone toggles once per activation, stays on after release, and cancels on audience or page changes',t=>{
   const button=new EventTarget(), win=new EventTarget(), doc=new EventTarget();
   for (const [key,value] of [['window',win],['document',doc]]) {
     Object.defineProperty(globalThis,key,{configurable:true,value});
     t.after(()=>{delete globalThis[key];});
   }
-  button.focus=()=>{};button.setPointerCapture=()=>{};
-  const events=[];
-  const release=bindPushToTalk(button,()=>events.push('on'),()=>events.push('off'));
-  const fire=(type,fields={})=>button.dispatchEvent(Object.assign(new Event(type),fields));
-  const press=()=>fire('pointerdown',{button:0,isPrimary:true,pointerId:1});
-  press();fire('pointerup',{pointerId:2});fire('pointerup',{pointerId:1});
-  press();release();fire('pointerup',{pointerId:1});
-  press();fire('pointercancel',{pointerId:1});
-  press();fire('lostpointercapture',{pointerId:1});
-  press();win.dispatchEvent(new Event('blur'));
-  press();doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));doc.hidden=false;
-  fire('keydown',{code:'Space'});release();fire('keydown',{code:'Space',repeat:true});fire('keyup',{code:'Space'});
-  fire('keydown',{code:'Enter'});fire('keyup',{code:'Enter'});
-  button.disabled=true;press();fire('keydown',{code:'Space'});
-  assert.deepEqual(events,Array.from({length:8},()=>['on','off']).flat());
+  const fire=(type,fields={})=>button.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),fields));
+  button.click=()=>fire('click',{detail:0});
+  let active=false;
+  const reasons=[];
+  const off=bindMicToggle(button,()=>active,()=>{active=true;},finish=>{reasons.push(finish);active=false;});
+  const tap=()=>{fire('pointerdown');fire('pointerup');fire('click',{detail:1});};
+  tap();fire('blur');assert(active);
+  tap();assert(!active);assert.deepEqual(reasons,[true]);
+  for(const key of ['Enter',' ']){
+    fire('keydown',{key});fire('keydown',{key,repeat:true});fire('keyup',{key});assert(active);
+    fire('keydown',{key});assert(!active);
+  }
+  tap();win.dispatchEvent(new Event('blur'));assert(!active);
+  tap();doc.hidden=true;doc.dispatchEvent(new Event('visibilitychange'));assert(!active);doc.hidden=false;
+  tap();win.dispatchEvent(new Event('pagehide'));assert(!active);
+  fire('pointerdown');off();fire('pointerup');fire('click',{detail:1});assert(!active);
+  tap();assert(off());assert(!off());assert.deepEqual(reasons.slice(-4),[false,false,false,false]);
+  button.disabled=true;button.click();assert(!active);
 });
 
 test('local speaker mute flushes queued voice and leaves microphone capture independent', async () => {
@@ -89,6 +94,43 @@ test('local speaker mute flushes queued voice and leaves microphone capture inde
   assert.equal(buffers, 2);
 });
 
+test('小さいマイク入力も送話対象にし、無音は送らない',async()=>{
+  let capture;
+  const frames=[];
+  const worklet=await readFile(new URL('../public/mic.js',import.meta.url),'utf8');
+  runInNewContext(worklet,{
+    AudioWorkletProcessor:class {port={postMessage:frame=>frames.push(frame)};},
+    registerProcessor:(_,Processor)=>{capture=new Processor({processorOptions:{turn:3}});},
+    sampleRate:48000,currentTime:0,
+  });
+  for(const amplitude of [0,0.001,0.1]){
+    const tone=Float32Array.from({length:1920},(_,i)=>amplitude*Math.sin(i*2*Math.PI*440/48000));
+    for(let i=0;i<tone.length;i+=128)capture.process([[tone.subarray(i,i+128)]]);
+  }
+  assert.deepEqual(frames.map(f=>f.voiced),[false,true,true]);
+  assert(frames[1].samples.some(sample=>sample!==0));
+});
+
+test('再生装置を開き直した直後から相手の声を再生する',async t=>{
+  const voice=new Voice(()=>{},()=>{},()=>{});
+  let played=0;
+  class Context {
+    state='running'; currentTime=0;
+    createBuffer(){return {getChannelData:()=>new Float32Array(640),duration:0.04};}
+    createBufferSource(){return {start(){played++;},connect(){},stop(){},disconnect(){}};}
+  }
+  Object.defineProperty(globalThis,'AudioContext',{configurable:true,value:Context});
+  t.after(()=>{delete globalThis.AudioContext;});
+  await voice.listen();
+  voice.context.currentTime=90;
+  const frame=new DataView(new ArrayBuffer(1280));
+  voice.receive(2,frame);
+  voice.context.state='closed';
+  await voice.listen();
+  voice.receive(2,frame);
+  assert.equal(played,2);
+});
+
 test('releasing while permission is pending stops the late microphone stream before capture',async t=>{
   const voice=new Voice(()=>assert.fail('unexpected frame'),()=>{},()=>{});
   let resolvePermission, signalRequest;
@@ -104,6 +146,63 @@ test('releasing while permission is pending stops the late microphone stream bef
   await enabling;
   assert(stopped);
   assert.equal(voice.stream,null);
+});
+
+test('overlapping wolf voice frames are delivered in order even when crypto finishes out of order', async t => {
+  const key = await crypto.subtle.generateKey({name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+  const endpoint = {link:async () => ({send:key, receive:key})};
+  const players = [1,2].map(id => ({id, name:String(id), alive:true, connected:true, peer:{identity:String(id)}}));
+  const [sender, receiver] = players.map(({id}) => {
+    const call = new PrivateCall(endpoint, assert.fail);
+    call.update({code:'ROOM', turn:3, me:id, players, phase:'night', channel:'wolves', voicePeers:[3-id]});
+    return call;
+  });
+  await Promise.resolve(); // Install both endpoint keys.
+  function holdFirstFrame(method) {
+    const original = crypto.subtle[method].bind(crypto.subtle);
+    const first = Promise.withResolvers(), third = Promise.withResolvers();
+    const mock = t.mock.method(crypto.subtle, method, async (...args) => {
+      const sequence = new DataView(args[0].iv.buffer).getUint32(5);
+      const result = await original(...args);
+      if (sequence === 1) await first.promise;
+      if (sequence === 3) third.resolve();
+      return result;
+    });
+    return {first, third, mock};
+  }
+  const encrypted = holdFirstFrame('encrypt'), packets = [];
+  const send = n => sender.transmit(new Int16Array(640).fill(n), 3, packet => {
+    packet[HEADER] = 1; // The relay replaces the destination with the sender's seat.
+    packets.push(packet);
+  });
+  const sending = [send(1),send(2),send(3)];
+  assert.equal(encrypted.mock.mock.callCount(), 3);
+  await encrypted.third.promise;
+  assert.equal(packets.length, 0);
+  encrypted.first.resolve();
+  await Promise.all(sending);
+  assert.deepEqual(packets.map(p => new DataView(p.buffer).getUint32(5)), [1,2,3]);
+
+  const decrypted = holdFirstFrame('decrypt'), played = [];
+  const receiving = packets.map(p => receiver.receive(p.buffer, (_, pcm) => played.push(pcm.getInt16(0,true))));
+  assert.equal(decrypted.mock.mock.callCount(), 3);
+  await decrypted.third.promise;
+  assert.deepEqual(played, []);
+  decrypted.first.resolve();
+  await Promise.all(receiving);
+  assert.deepEqual(played, [1,2,3]);
+
+  // A longer stall must not leave stale speech queued or prevent a fresh press.
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const burst = Array.from({length:10}, (_, i) => send(4+i));
+  assert.equal(encrypted.mock.mock.callCount(), 3 + 6);
+  now += 300;
+  await Promise.all(burst);
+  assert.equal(packets.length, 3);
+  await send(14);
+  await receiver.receive(packets[3].buffer, (_, pcm) => played.push(pcm.getInt16(0,true)));
+  assert.deepEqual(played, [1,2,3,14]);
 });
 
 test('listeners drop replays, plaintext, private night traffic and replacement identities in occupied seats',async()=>{
@@ -202,6 +301,14 @@ test('afterlife clients encrypt text and voice independently and stop accepting 
   await alive.receive(packet.buffer,never,never);
   const seen=[];await b.receive(packet.buffer,never,(...m)=>seen.push(m));
   assert.deepEqual(seen,[[1,'typed','夜の会話']]);
+  const ref={id:crypto.randomUUID(),replyTo:crypto.randomUUID()};
+  for(const [i,c] of clients.entries())c.update({...c.state,phase:'day',turn:8,chatChannel:i===2?'village':null,
+    factionChats:i===2?[]:[{id:'afterlife',members:[1,2]}]});
+  assert(await a.sendChat('typed','墓場の返信',()=>true,wire=>{packet=wire;},privateChatVersions.afterlife,'afterlife',ref));
+  packet[HEADER]=1;
+  await alive.receive(packet.buffer,never,never);
+  await b.receive(packet.buffer,never,(...m)=>seen.push(m));
+  assert.deepEqual(seen.at(-1),[1,'afterlife','墓場の返信',ref]);
   update(false,true);
   assert(!await a.sendChat('typed','夜の会話',()=>true,never));
   await a.transmit(new Int16Array(640),7,wire=>{packet=wire;});

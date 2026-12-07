@@ -206,6 +206,20 @@ test('a full game.mjs progression emits dawn, dusk, wolfHowl, dawn, ended, and l
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('the declaration chime has two short notes, works offline and respects the effect switch', async () => {
+  const asked = [];
+  const sfx = new SoundEffects(createMockAudioContext('running'), {load:async name=>{asked.push(name);return {name};}});
+  sfx.unlock({preload:false});
+  assert(sfx.play('declaration'));
+  await settle();
+  assert.deepEqual(asked,[]);
+  const notes = sfx.context._nodes.filter(n=>n.kind==='oscillator');
+  assert.equal(new Set(notes.map(n=>n.startedAt)).size,2);
+  assert(Math.max(...notes.map(n=>n.stoppedAt))-Math.min(...notes.map(n=>n.startedAt))<0.5);
+  sfx.setEnabled(false);
+  assert.equal(sfx.play('declaration'),false);
+});
+
 test('SoundEffects synthesizes the bells safely, plays the recorded wolf howl, and honors mute', async () => {
   const MockCtx = createMockAudioContext('running');
   const asked = [];
@@ -390,6 +404,7 @@ test('returning from another app clears unanswered lobby requests exactly like a
   const calls = [], log = name => () => { calls.push(name); };
   const box = vm.createContext({
     calls, clearTimeout: log('clearTimeout'), clearChatNotice: log('clearChatNotice'), publishBoard: log('publishBoard'),
+    $: id=>id, resetDeclarations: log('resetDeclarations'),
     releaseMic: log('releaseMic'), clearSound: log('clearSound'), render: log('render'),
     captions: { discard: log('captions.discard') }, voice: { disable: log('voice.disable') }, call: { close: log('call.close') },
     connect: first => { calls.push('connect:' + first.type + ':' + first.code); box.socket = { close: log('next.close') }; },
@@ -414,7 +429,7 @@ test('returning from another app clears unanswered lobby requests exactly like a
   assert.equal(box.roomChats.get('pack').messages[0], '残す');
   assert.equal(box.roomChats.get('pack').draft, '');
   const at = name => calls.indexOf(name);
-  for (const name of ['clearChatNotice', 'render', 'connect:resume:TEST23', 'previous.close']) assert(at(name) >= 0, name);
+  for (const name of ['resetDeclarations', 'clearChatNotice', 'render', 'connect:resume:TEST23', 'previous.close']) assert(at(name) >= 0, name);
   assert(at('clearChatNotice') < at('render') && at('render') < at('connect:resume:TEST23') && at('connect:resume:TEST23') < at('previous.close'));
   assert(!calls.includes('next.close'));
 });
@@ -429,7 +444,7 @@ test('reload restores only this seat, this game, and chat memberships that conti
   const history = {...state, scope:'7/afterlife', tab:'chat', selected:'foxes',
     local:[null, {...message('前夜の発言'),scope:'7/afterlife'}, {...message('昼の文字起こし'),scope:'day'}, {...message('壊れた時刻'),scope:'day',time:1e20}],
     rooms:[{id:'pack',membership:2,messages:[null,previousLine]},{id:'foxes',membership:1,messages:[message('以前の部屋')]},null]};
-  const box = vm.createContext({state, roomChats, history, localChat:[], selectedChat:'main'});
+  const box = vm.createContext({state, roomChats, history, crypto, localChat:[], selectedChat:'main'});
   vm.runInContext(source('scopeOf') + '\n' + source('restoreHistory'),box);
   const restore = () => vm.runInContext('restoreHistory(history)',box);
   assert.equal(restore(),'chat');
@@ -438,7 +453,10 @@ test('reload restores only this seat, this game, and chat memberships that conti
   assert.deepEqual(roomChats.get('pack').messages,[]);
   history.rooms[0].membership = 4;
   restore();
-  assert.deepEqual(roomChats.get('pack').messages,[previousLine]);
+  const restored = roomChats.get('pack').messages;
+  assert.equal(restored.length,1);
+  assert.equal(restored[0].text,previousLine.text);
+  assert.match(restored[0].id,/^[a-f0-9-]{36}$/);
   for (const mismatch of [{code:'ELSE22'},{round:1},{me:2}]) {
     const saved = {...history}; Object.assign(history,mismatch);
     assert.equal(restore(),undefined);

@@ -20,21 +20,33 @@ export const parentFox = p => fox(p) && p.role!=='子狐';
 export const zombie = p => ['ゾンビ','襲撃のゾンビ'].includes(p.role);
 export const has = (p,sub) => p.fx.subs.includes(sub);
 export const nameOf = role => roles[role]?.[0] || role;
+export const LAST_NIGHT = 30;
+export const resolvingNight = r => r.phase==='night' || !!r.dawnReport;
+export function postVillageChat(room, sender, now, text, fields = {}) {
+  room.chat.push({id:++room.chatSerial, from:sender.id, name:sender.name, day:room.day, time:now, text, ...fields});
+  if (room.chat.length > 100) room.chat.shift();
+}
 export function note(r,line){r.log.push(line);if(r.log.length>80) r.log.shift();}
 function journalPhase(r) {
   return r.phase==='vote' && r.runoff.length ? 'runoff' : r.phase;
 }
-export function announce(r,text,day=r.day,claimant=null,kind=null) {
+export function announce(r,text,day=r.day,claimant=null,kind=null,casualties=null) {
   const seq=(r.news.at(-1)?.seq ?? r.news.length)+1;
-  const phase=day>r.day && r.phase!=='ended'?'dawn':journalPhase(r);
-  r.news.push({seq,day,phase,text,claimant,...(kind && {kind})});
+  const phase=kind==='morning' || day>r.day && r.phase!=='ended'?'dawn':journalPhase(r);
+  const event={seq,day:Math.min(day,LAST_NIGHT),phase,text,claimant,...(kind && {kind}),...(casualties && {casualties})};
+  r.news.push(event);
   if(r.news.length>1500)r.news.shift();
+  return event;
+}
+export function announceRole(r,text) {
+  note(r,text);
+  return announce(r,text,r.day,null,'roleEvent');
 }
 export function giveReading(r,p,title,text,day=r.day) {
   tell(p,title+'　'+text);
   const phase=day>r.day?'dawn':journalPhase(r);
   // Position within the public events. Other seats never receive a counter of private actions.
-  p.readings.push({title,text,day,phase,after:r.news.at(-1)?.seq ?? r.news.length});
+  p.readings.push({title,text,day:Math.min(day,LAST_NIGHT),phase,after:r.news.at(-1)?.seq ?? r.news.length});
   if(p.readings.length>200)p.readings.shift();
 }
 export function remember(r,text,claimant=null) {
@@ -42,7 +54,11 @@ export function remember(r,text,claimant=null) {
   r.recap.push({day:r.day,phase:r.phase,text,...(claimant===null?{}:{claimant})});
   if(r.recap.length>1500)r.recap.shift();
 }
-export function tell(p,line){p.notes.push(line);if(p.notes.length>100)p.notes.shift();}
+export function tell(p,line){
+  p.noteSerial=(p.noteSerial ?? p.notes.length)+1;
+  p.notes.push(line);
+  if(p.notes.length>100)p.notes.shift();
+}
 export const fresh = () => ({subs:[],partners:[],used:{},stock:0,blessed:[],gifts:[],matches:3});
 export function team(p) {
   if (p.fx.minion || p.fx.awake) return '悪魔陣営';
@@ -53,7 +69,7 @@ export function team(p) {
 }
 export const cityMember = p => faction(p.role)==='市民陣営' && team(p)==='市民陣営';
 export const drunk = p => has(p,'酔っぱらい') && !p.fx.sober;
-export const suppressed = (r,p) => faction(p.role)==='市民陣営' && (r.elderLost || (r.curseDay===r.day && r.phase==='night'));
+export const suppressed = (r,p) => faction(p.role)==='市民陣営' && (r.elderLost || (r.curseDay===r.day && resolvingNight(r)));
 export const enabled = (r,p) => !drunk(p) && !suppressed(r,p);
 export function selfRole(p){
   if (drunk(p) || ['呪われし者','プリンセス'].includes(p.role)) return 'citizen';
@@ -102,7 +118,7 @@ export function initialize(r,deck,counts) {
   const dealt=shuffled(deck), resolved=transformedDeck(dealt,counts,shuffled);
   if(!resolved)throw Error('変化先を割り当てられません。村の配役を確認してください。');
   r.players.forEach((p,i)=>{
-    p.role=resolved[i];p.fx=fresh();p.notes=[];p.readings=[];
+    p.role=resolved[i];p.fx=fresh();p.notes=[];p.noteSerial=0;p.readings=[];
     if(dealt[i]!==p.role){
       p.fx.origin=dealt[i];p.fx.defaultSettings=true;
       if(p.role==='マッチ売り')p.fx.matches=2;
@@ -117,7 +133,7 @@ export function initialize(r,deck,counts) {
     if(assigned[i]==='恋人')lovers.push(p);
   });
   for(let i=0;i<lovers.length;i+=2)pair(lovers[i],lovers[i+1]);
-  for(const p of r.players)if(p.fx.origin && !drunk(p))tell(p,nameOf(p.fx.origin)+'から'+nameOf(p.role)+'に変化しました。');
+  for(const p of r.players)if(p.fx.origin && !drunk(p))tell(p,nameOf(p.fx.origin)+'から'+nameOf(selfRole(p))+'に変化しました。');
   for(const role of ['双子','ささやく双子']){
     const twins=shuffled(r.players.filter(p=>p.role===role));
     for(let i=0;i<twins.length;i+=2){twins[i].fx.twin=twins[i+1].id;twins[i+1].fx.twin=twins[i].id;}
@@ -187,8 +203,12 @@ function loverPair(a,b) {
 }
 const sleepingWolf=p=>p.role==='蘇る人狼' && !p.alive && p.fx.cause==='仮死';
 export function chatIds(r,p){
-  if(!p.role || p.left || drunk(p) || ['lobby','ended'].includes(r.phase))return [];
-  if(!p.alive)return sleepingWolf(p)?['pack']:[];
+  if(!p.role || p.left || ['lobby','ended'].includes(r.phase))return [];
+  if(!p.alive){
+    if(p.fx.cause==='仮死')return sleepingWolf(p) && !drunk(p)?['pack']:[];
+    return r.moderation.afterlifeChat?['afterlife']:[];
+  }
+  if(drunk(p))return [];
   const ids=new Set(groups(r,p).map(id=>id==='wolves'?'pack':id));
   for(const o of live(r))if(o!==p && loverPair(p,o))ids.add('lovers-'+[p.id,o.id].sort((a,b)=>a-b).join('-'));
   return [...ids];
@@ -222,7 +242,7 @@ export function channel(r,p,medium='voice') {
 }
 export function canHear(r,a,b,medium='voice'){
   if(a===b||b.left||!a.connected||!b.connected)return false;
-  if(['pack','foxes','zombies','lovers','twins','tele'].includes(medium)){
+  if(['pack','foxes','zombies','lovers','twins','tele','afterlife'].includes(medium)){
     const rooms=chatIds(r,b);
     return rooms.length>0 && chatIds(r,a).some(id=>id.split('-')[0]===medium && rooms.includes(id));
   }
