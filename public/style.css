@@ -976,7 +976,7 @@ dialog dd{margin:0}
 #overviewClaimPanel .subtle{margin-top:.45rem}
 #overviewClaimPanel select{min-width:0;max-width:100%}
 .journal-link{align-self:flex-start}
-#room.in-play:has(#view-stage:not([hidden])) :is(#speakerStrip,#morningNotice,#readingPanel,#heroNote){display:none}
+
 #view-stage:has(.journal:not([hidden])){max-width:60rem}
 .journal .card-head{align-items:center;flex-wrap:wrap}
 .journal-events{list-style:none;margin:.85rem 0 0;padding:0}
@@ -1028,3 +1028,77 @@ dialog dd{margin:0}
 
 .morning-message{overflow-wrap:anywhere;padding:.45rem .7rem;border-inline-start:3px solid #998051}
 .morning-message p{margin:.15rem 0 0}
+
+/* The participant board uses the same action, chat and CO controls as the lobby. */
+.play-only { display:none }
+#room.in-play { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; --pine:#245549; --cream:#f5f3e9; --paper:#fffdf7 }
+.in-play > .rail, .in-play #view-all > :not(#playBoard), .in-play #readingPanel, .in-play .phase-track { display:none }
+.in-play > #workspace, .in-play > #reveal, .in-play > #roomFooter { grid-column:1 }
+.in-play > #reveal { padding-inline:max(1rem,calc((100% - 1080px)/2)); min-height:44px }
+.in-play .mobile-bar { display:flex; align-items:center; gap:.75rem; min-height:48px; padding:.2rem max(1rem,calc((100% - 1080px)/2)); background:#fffdf7; color:#233b38 }
+.in-play .mobile-brand { display:inline-flex; align-items:center; gap:.45rem; white-space:nowrap; font:700 1.2rem var(--serif) }
+.in-play .mobile-brand .mark { width:29px; height:29px; border:0; border-radius:9px; background:#193f39; color:#f0ce93; font-size:1.4rem }
+.in-play #playIdentity { display:block; margin-inline-start:auto; font-size:.82rem; overflow-wrap:anywhere }
+.in-play .mobile-actions { display:flex; align-items:center; gap:.25rem }
+.in-play .mobile-btn { min-height:44px; border:0; padding:.25rem .4rem; color:#405951; background:transparent }
+.in-play .mobile-btn .icon { width:1.05rem; height:1.05rem }
+#room.in-play .scene-mast { padding:1.1rem max(1rem,calc((100% - 1080px)/2)); min-height:8rem }
+#room.in-play .mast-copy h1 { font-size:clamp(1.7rem,3.8vw,2.65rem) }
+.in-play #view-all { width:min(100%,1144px); max-width:none; padding:1.3rem 2rem 2rem; display:block }
+#playBoard { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(255px,1fr); align-items:start; gap:1.5rem }
+.play-column { display:grid; min-width:0; gap:.8rem }
+#playCo { min-width:0 }
+.play-column .pane, #playCo .pane, #playCoBody .pane { width:100%; min-height:0; padding:0 }
+.play-turn, .play-details { border:1px solid #d9ddd0; border-radius:1rem; background:var(--paper); overflow-wrap:anywhere }
+.play-turn { border-top:3px solid #245549; padding:clamp(1rem,2vw,1.7rem); box-shadow:0 5px 18px #25352d09 }
+.play-turn:has(#ballotArea:not([hidden])) { border-top-color:#985a38 }
+.play-turn #actionCard { padding:0; background:none; border:0; box-shadow:none }
+.play-turn #actionTitle { font:650 clamp(1.45rem,2.5vw,2.1rem)/1.35 var(--serif) }
+.play-turn #instruction { margin:.3rem 0 .6rem }
+.play-turn #speakerStrip { position:static; padding:0; color:#233b38; border:0; background:none }
+.play-turn .speaker-clock { display:none }
+.play-turn #speakerName { font-family:var(--serif) }
+.play-turn #speakerNext { color:#52695d }
+.play-talk { display:flex; gap:.45rem; align-items:center; flex-wrap:wrap }
+.play-talk:has(button:not([hidden])), #playDeclare:has(#overviewClaim:not([hidden])) { margin-top:.65rem }
+#playDeclare .starter-tip { margin:.45rem 0 0; padding:.35rem 0; border:0; background:none; box-shadow:none }
+#playBoard .chat-surface { min-height:0; border-radius:1rem }
+#playBoard .chat-surface .feed { flex:0 1 auto; max-height:17rem; overflow-y:auto }
+#playBoard #view-chat { min-height:0 }
+.play-details > summary { cursor:pointer; padding:.7rem 1rem; min-height:44px; font-weight:650 }
+.play-details[open] > div { padding:0 .65rem .65rem }
+.in-play #roomFooter { padding-bottom:env(safe-area-inset-bottom); background:var(--paper) }
+.in-play #chatDock { padding-inline:max(.75rem,calc((100% - 1080px)/2)) }
+#playCoSheet { width:min(100%,32rem); max-width:100%; max-height:85dvh; margin:auto auto 0; border-radius:1rem 1rem 0 0; padding:0 0 env(safe-area-inset-bottom); overflow:auto }
+#playCoSheet > header { position:sticky; top:0; z-index:1; display:flex; align-items:center; justify-content:space-between; background:var(--paper); padding:.4rem 1rem; border-bottom:1px solid var(--line) }
+#playCoBody #claimsCard { border:0; border-radius:0 }
+@media(max-width:680px){
+  #playBoard { display:block }
+  #playCo { display:none }
+  .in-play #view-all { padding:.65rem .65rem 1rem }
+  #room.in-play .scene-mast { min-height:5.5rem; padding:.65rem .85rem }
+  .in-play .mobile-bar { gap:.35rem; padding:0 .7rem }
+  .in-play .mobile-brand { font-size:1rem }
+  .in-play .play-turn { padding:.85rem }
+  .in-play #playCoButton { display:flex; align-items:center; justify-content:center; gap:.4rem; min-height:44px; width:100%; border-top:1px solid var(--line); border-radius:0; color:var(--pine); font-weight:700 }
+  #playCoButton .icon { width:1rem; height:1rem }
+}
+
+#playReference { min-width:0; padding:1rem 1.2rem }
+#playReference > h2 { font-size:1.35rem }
+#playReference > p { margin:.25rem 0 .7rem }
+#currentClaims section, #currentClaims > h3, #playCoDetails { border-top:1px solid var(--line); margin-top:.65rem; padding-top:.6rem }
+#currentClaims h3 { font-size:.84rem; color:#51665b }
+#currentClaims .claimants { margin:.3rem 0 0 }
+#currentClaims > p { overflow-wrap:anywhere }
+#playCoDetails > summary { min-height:44px; padding-block:.5rem; cursor:pointer; font-weight:650 }
+#playCoDetails #claimsCard { padding:.5rem 0; border:0; box-shadow:none }
+#playCoBody #playReference { border:0; border-radius:0 }
+#playCoBody #playReference > h2 { display:none }
+#playMic { display:inline-flex; align-items:center; gap:.4rem; flex-wrap:wrap }
+#playMic:has(#playMicAudience[hidden]) { display:none }
+.play-turn #speakerStrip:not([hidden]) { display:flex; flex-wrap:wrap; gap:.4rem .75rem; justify-content:flex-start }
+.play-turn .speaker-announcement { display:grid; width:100%; justify-items:start; gap:.15rem }
+.play-turn #speakerName { display:block; margin:0; line-height:1.35 }
+.play-turn #speakerActions:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap }
+.play-turn #finishMySpeech { min-height:44px }

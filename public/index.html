@@ -95,6 +95,7 @@
 <main id="workspace">
 <div class="mobile-bar">
 <span class="mobile-brand"><span class="mark" aria-hidden="true">☾</span><b>月待ち村</b></span>
+<span id="playIdentity" class="play-only"></span>
 <div class="mobile-actions">
 <button type="button" class="mobile-btn" id="mobileSfxToggle" aria-label="効果音の切り替え" aria-pressed="true"><svg class="icon" aria-hidden="true"><use id="mobileSfxIcon" href="#i-sound"/></svg></button>
 <button type="button" class="mobile-btn" id="mobileHelpBtn">遊び方</button>
@@ -122,6 +123,24 @@
 </section>
 
 <section class="pane" id="view-all" role="tabpanel" aria-labelledby="tab-all">
+<div id="playBoard" tabindex="-1" hidden>
+<div class="play-column">
+<section class="play-turn" aria-label="今の行動">
+<div id="playSpeaker"></div>
+<div id="playAction"></div>
+<div class="play-talk"><span id="playMic"><small id="playMicAudience" hidden></small></span><button type="button" id="playWrite" class="secondary" hidden>文字で話す</button></div>
+<div id="playDeclare"></div>
+</section>
+<div id="playLog"></div>
+<details id="playVoice" class="play-details"><summary>参加者・通話</summary><div id="playVoiceBody"></div></details>
+<details id="playJournal" class="play-details"><summary>日別の進行表・村の設定</summary><div id="playJournalBody"></div></details>
+</div>
+<aside id="playCo" aria-label="CO表"><section id="playReference" class="card">
+<h2>CO表</h2><p class="subtle">みんなが名乗った役職と、その人の報告です。</p>
+<div id="currentClaims"></div>
+<details id="playCoDetails"><summary>日別の報告・すべての配役</summary></details>
+</section></aside>
+</div>
 <div id="allClaim"><div id="overviewClaim" class="overview-claim" hidden>
 <div class="claim-buttons">
 <button type="button" id="overviewClaimButton" class="declare-action" aria-expanded="false" aria-controls="overviewClaimPanel">
@@ -173,6 +192,7 @@
 <button type="button" id="openBallotCo" class="secondary" aria-haspopup="dialog">CO表を確認</button>
 <p id="ballotStatus" class="choice-info" role="status"></p>
 <fieldset id="ballotFields"><legend>投票する相手</legend><div id="ballotChoices" class="ballot-choices"></div></fieldset>
+<button type="button" id="changeBallot" class="secondary" hidden>投票先を変更する</button>
 <button type="button" id="confirmBallot" class="primary" disabled>投票先を選んでください</button>
 </section>
 <div id="actionBody"></div><div id="powers"></div><p id="packBallots" hidden></p><p id="timeoutHint" hidden></p></section>
@@ -258,7 +278,7 @@
 </section>
 
 <section class="pane chat-pane" id="view-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-<section class="card chat-surface" id="privateChatCard" hidden><div class="card-head"><h2 id="privateHeading"></h2></div><details class="chat-audience"><summary id="audienceSummary">参加者を見る</summary><p id="privateAudience"></p></details>
+<section class="card chat-surface" id="privateChatCard" tabindex="-1" hidden><div class="card-head"><h2 id="privateHeading"></h2></div><details class="chat-audience"><summary id="audienceSummary">参加者を見る</summary><p id="privateAudience"></p></details>
 <div class="feed" id="privateFeed" role="log" aria-labelledby="privateHeading" aria-live="polite"></div>
 <p id="privateEmpty" class="empty">まだ発言はありません。</p>
 </section>
@@ -311,6 +331,7 @@
 </div>
 <div id="liveMicDock" hidden></div>
 <div id="ballotDock"></div>
+<button type="button" id="playCoButton" class="play-only" aria-haspopup="dialog" aria-controls="playCoSheet"><svg class="icon" aria-hidden="true"><use href="#i-co"/></svg>CO表を見る</button>
 <section id="chatDock" aria-label="チャット入力">
 <div class="chat-dock-head"><div class="room-tabs" id="chatPicker" role="group" aria-label="チャットの送信先" hidden></div><strong id="composerAudience">村内チャット</strong><small id="composerStatus"></small><button type="button" id="composerHistory" class="chat-history">履歴を開く<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></div>
 <div id="replyBar" class="reply-bar" hidden><div role="status"><b id="replyName"></b><span id="replyExcerpt"></span></div><button type="button" id="cancelReply" class="secondary">返信をやめる</button></div>
@@ -320,18 +341,20 @@
 </div>
 </div>
 
+<dialog id="playCoSheet" aria-label="CO表"><header><b>CO表</b><button type="button" id="closePlayCo" class="secondary">閉じる</button></header><div id="playCoBody"></div></dialog>
+
 <p role="status" aria-live="polite" id="message" hidden></p>
 
 <dialog id="help"><div class="card-head"><h2>遊び方</h2><button type="button" class="secondary" id="closeHelp">閉じる</button></div>
 <ol class="instructions">
 <li><b>友達と集まる</b><p>一人が村全体のボイスをオンかオフにして村をつくり、招待リンクを友達に渡します。オフの村は待合室から感想戦まで文字チャットで遊びます。村主は申請者の端末の確認番号を別の連絡手段で照合して承認します。5〜20人でゲームを始められます。</p></li>
 <li><b>はじめての人と集まる</b><p>トップ画面の「村を探す」には、参加者を募集している村が並びます。村の決まりを読んで「この村に入る」を押すと、村主の承認なしで待合室に入れます。村主は、村を作る時か待合室で「参加者を募集する」を選べます。募集する村は、入る人に渡すために通話の鍵を運営のサーバーが預かります。合わない相手は「通話」で一人ずつ声を消せます。村主は、ゲームが始まる前なら席を外せます。</p></li>
-<li><b>タブで画面を切り替える</b><p>「全体」の「COする」で役職を名乗れます。投票や夜の行動も「全体」で選べます。「進行」では、処刑・夜の犠牲者・CO・自分だけの判定を日ごとに読み返せます。場面が切り替わるときには効果音が鳴り、夕方から夜にはオオカミの遠吠えが流れます。</p></li>
+<li><b>今の場面で行動する</b><p>開始後は同じ場所で発言、投票、夜の行動ができます。「COする」で役職を名乗れます。スマホは下の「CO表を見る」、PCは右側でCOを確認できます。「日別の進行表・村の設定」では、処刑・夜の犠牲者・CO・自分だけの判定を日ごとに読み返せます。場面が切り替わるときには効果音が鳴り、夕方から夜にはオオカミの遠吠えが流れます。</p></li>
 <li><b>村を作って配役を組む</b><p>新しい村は全役職が0人です。「役職と人数を選ぶ」で使いたい役職にだけ人数を入れます。参加人数が決まる前に村を作り、一人で配役を途中保存できます。「人数別のおすすめ配役から選ぶ」で遊ぶ人数を選ぶと、スタンダード・妖狐の村・猫又の村など最大13通りの配役が並び、村主は「この配役にする」を押すだけでその配役にできます。</p></li>
-<li><b>対戦を配信する</b><p>対戦中は「全体」→「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数と残り時間、全員の生存・脱落と現在のCO、村内チャットに公開された直近5件のメッセージ・CO・結果報告を確認できます。CO表には宣言と占い・霊能の自己申告が並びます。以前の記録と公開された投票先は、それぞれの欄で開けます。</p></li>
-<li><b>初夜は役職を確認する</b><p>人狼の襲撃先は初日犠牲者（CPU）です。占いや護衛は「全体」で選びます。占うと、すぐに本人の画面上部に結果が出ます。「初日白出し」の村では、初夜の占い先は役職ごとの候補から自動で選ばれます。</p></li>
-<li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。「通話」でマイクをオンにして話し、もう一度押すとオフになります。ほかに、「チャット」での手入力や自分の声の文字起こしでも参加できます。発言を長押しして「返信」を選ぶと、その発言を引用できます。「CO表」の結果報告の履歴には、占い・霊能それぞれの判定日、報告者、相手、白黒が並びます。役職名を押すと説明を読めます。</p></li>
-<li><b>夕方は投票する</b><p>投票や役職の行動がある人は「全体」が開きます。「CO表を確認」で見返し、候補を選んで名前付きのボタンで投票してください。全員の行動がそろうと開票します。最多同票の候補は一人30秒ずつ弁明し、候補を絞って再投票します。再び決まらなければ同率の候補から抽選します。投票先を公開する村では「進行」と「CO表」で確認できます。</p></li>
+<li><b>対戦を配信する</b><p>対戦中は「日別の進行表・村の設定」→「配信用画面を開く」で開いた別ウィンドウを取り込みます。日数と残り時間、全員の生存・脱落と現在のCO、村内チャットに公開された直近5件のメッセージ・CO・結果報告を確認できます。CO表には宣言と占い・霊能の自己申告が並びます。以前の記録と公開された投票先は、それぞれの欄で開けます。</p></li>
+<li><b>初夜は役職を確認する</b><p>人狼の襲撃先は初日犠牲者（CPU）です。占いや護衛は夜の行動欄で選びます。占うと、すぐに本人の画面上部に結果が出ます。「初日白出し」の村では、初夜の占い先は役職ごとの候補から自動で選ばれます。</p></li>
+<li><b>朝は話し合う</b><p>村主がアピールタイムを選ぶと、一人ずつ発言してから自由討論に移ります。自分が話せる時にマイクをオンにして話し、もう一度押すとオフになります。ほかに、「チャット」での手入力や自分の声の文字起こしでも参加できます。発言を長押しして「返信」を選ぶと、その発言を引用できます。「CO表」の結果報告の履歴には、占い・霊能それぞれの判定日、報告者、相手、白黒が並びます。役職名を押すと説明を読めます。</p></li>
+<li><b>夕方は投票する</b><p>投票の時間には、行動欄に候補が出ます。「CO表を確認」で見返し、候補を選んで名前付きのボタンで投票してください。全員の行動がそろうと開票します。最多同票の候補は一人30秒ずつ弁明し、候補を絞って再投票します。再び決まらなければ同率の候補から抽選します。投票先を公開する村では「日別の進行表・村の設定」とCO表で結果を確認できます。</p></li>
 <li><b>夜は仲間と話す</b><p>「チャット」の上で送信先を選びます。人狼の仲間、親狐とささやく背教者、ゾンビと囁くゾンビ博士は、対戦中いつでも専用の文字チャットで相談できます。恋人には相手ごとの会話が開きます。夜は制限時間（村主が変えなければ120秒）のうちに噛み先を選び、1票から襲撃が成立します。脱落後は「チャット」→「あの世」で昼も夜も話せます。村主はあの世の文字と夜のボイスを別々に設定できます。復活した人は生存者側に戻ります。</p></li>
 <li><b>決着後は感想戦</b><p>全員でCOや結果報告、その夜の実際の襲撃や護衛を見ながら話せます。ボイスを許可した村では全員の通話も開きます。</p></li></ol>
 <h3>配役手帳</h3><label for="guideSearch">役職を探す</label><input id="guideSearch" type="search" placeholder="役職名"><div id="guide"></div><p><a href="/speech-license.txt" target="_blank" rel="noopener">音声認識ソフトウェアのライセンス</a></p></dialog>
@@ -363,7 +386,7 @@
 <p id="roleGuideSummary"></p>
 <p id="roleStartTip" class="starter-tip" hidden>ゲームが始まりました。これがあなたの役職です。あとで「自分の役職」からいつでも読み返せます。</p>
 <section class="role-result-history" id="roleResultHistory" hidden></section>
-<section id="privateRoleTurn" class="private-role-turn" hidden><h3>今できること</h3><p id="roleTurnText"></p><button type="button" class="linkbtn" id="roleGoAction">全体を開く →</button></section>
+<section id="privateRoleTurn" class="private-role-turn" hidden><h3>今できること</h3><p id="roleTurnText"></p><button type="button" class="linkbtn" id="roleGoAction">行動欄へ戻る →</button></section>
 <details id="privateRoleNotes" hidden><summary>自分に届いた情報</summary><ul id="roleNotes"></ul></details>
 <div id="mySubGuides"></div>
 <dl class="role-lesson" id="roleLesson"></dl>
