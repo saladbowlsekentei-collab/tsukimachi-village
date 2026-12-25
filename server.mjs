@@ -387,6 +387,7 @@ export function startHostedServer(env) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { startHostedServer(process.env); }
-  catch (error) { console.error(error.message); process.exitCode = 1; }
+  // 2026-12-25 に開発を終えた。記録として残しているので、起動しても遊べないようにしてある。
+  console.error('月待ち村は 2026年12月25日に開発を終えました。記録として残しているもので、ゲームは起動しません。');
+  process.exitCode = 1;
 }
